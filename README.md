@@ -5,7 +5,9 @@ Empirical Study of Action-Space Observation for Agentic Software Engineering*,
 published at the 20th International Symposium on Empirical Software
 Engineering and Measurement (ESEM 2026).
 
+[![Paper](https://img.shields.io/badge/paper-LIPIcs.ESEM.2026.18-blue)](https://doi.org/10.4230/LIPIcs.ESEM.2026.18)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20276750.svg)](https://doi.org/10.5281/zenodo.20276750)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 **Authors:** Hasen Özaytürk and Feza Buzluca, Istanbul Technical University
 **Paper:** [doi:10.4230/LIPIcs.ESEM.2026.18](https://doi.org/10.4230/LIPIcs.ESEM.2026.18)
@@ -433,7 +435,8 @@ PASC_REPO_ROOT=/path/to/my/runs_tree python3 FINAL_analysis_scripts/analyze_sile
 
 Source code in this repository is released under the MIT license — see `LICENSE`.
 The evaluation outputs in `FINAL_results/` and the documentation are released
-under CC-BY 4.0, matching the archived Zenodo record
+under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/), matching the
+archived Zenodo record
 ([10.5281/zenodo.20276750](https://doi.org/10.5281/zenodo.20276750)).
 
 `mini-swe-agent/` is vendored from the upstream project under its own MIT

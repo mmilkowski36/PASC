@@ -1,0 +1,17 @@
+diff --git a/openlibrary/core/lists/model.py b/openlibrary/core/lists/model.py
+index ac1784d28..50eb626d1 100644
+--- a/openlibrary/core/lists/model.py
++++ b/openlibrary/core/lists/model.py
+@@ -444,3 +444,12 @@ class Seed:
+         return f"<seed: {self.type} {self.key}>"
+ 
+     __str__ = __repr__
++
++
++def register_models():
++    """Register List and ListChangeset classes with the infobase client."""
++    from openlibrary.core.models import List
++    from openlibrary.plugins.upstream.models import ListChangeset
++    
++    client.register_thing_class('/type/list', List)
++    client.register_changeset_class('lists', ListChangeset)

@@ -1,0 +1,278 @@
+diff --git a/lib/ansible/modules/network/nxos/nxos_vrf_af.py b/lib/ansible/modules/network/nxos/nxos_vrf_af.py
+index 224668fc76..69bf949468 100644
+--- a/lib/ansible/modules/network/nxos/nxos_vrf_af.py
++++ b/lib/ansible/modules/network/nxos/nxos_vrf_af.py
+@@ -47,6 +47,29 @@ options:
+       - Enable/Disable the EVPN route-target 'auto' setting for both
+         import and export target communities.
+     type: bool
++  route_targets:
++    description:
++      - A list of route-target values to configure under the address-family.
++      - Each list element must include the 'rt' key for the route-target value.
++      - Use 'direction' to specify 'import', 'export', or 'both'.
++      - Use 'state' to specify whether to add or remove the route-target.
++    type: list
++    suboptions:
++      rt:
++        description:
++          - The route-target value (e.g., '65000:1000').
++        required: true
++        type: str
++      direction:
++        description:
++          - The direction for the route-target.
++        choices: ['import', 'export', 'both']
++        default: both
++      state:
++        description:
++          - Whether the route-target should be present or absent.
++        choices: ['present', 'absent']
++        default: present
+   state:
+     description:
+       - Determines whether the config should be present or
+@@ -61,6 +84,18 @@ EXAMPLES = '''
+     afi: ipv4
+     route_target_both_auto_evpn: True
+     state: present
++
++- nxos_vrf_af:
++    vrf: ntc
++    afi: ipv4
++    route_targets:
++      - rt: "65000:1000"
++        direction: import
++        state: present
++      - rt: "65000:2000"
++        direction: export
++        state: present
++    state: present
+ '''
+ 
+ RETURN = '''
+@@ -76,11 +111,48 @@ from ansible.module_utils.basic import AnsibleModule
+ from ansible.module_utils.network.common.config import NetworkConfig
+ 
+ 
++def match_current_rt(rt, direction, current, rt_commands):
++    '''
++    Top-level helper that compares desired route-target state to the current
++    config and appends add/remove commands accordingly.
++    '''
++    rt_value = rt['rt']
++    state = rt['state']
++    
++    if state == 'present':
++        if direction in ('import', 'both'):
++            search_str = 'route-target import %s' % rt_value
++            if search_str not in current:
++                rt_commands.append('route-target import %s' % rt_value)
++        if direction in ('export', 'both'):
++            search_str = 'route-target export %s' % rt_value
++            if search_str not in current:
++                rt_commands.append('route-target export %s' % rt_value)
++    elif state == 'absent':
++        if direction in ('import', 'both'):
++            search_str = 'route-target import %s' % rt_value
++            if search_str in current:
++                rt_commands.append('no route-target import %s' % rt_value)
++        if direction in ('export', 'both'):
++            search_str = 'route-target export %s' % rt_value
++            if search_str in current:
++                rt_commands.append('no route-target export %s' % rt_value)
++    
++    return rt_commands
++
++
+ def main():
++    route_targets_spec = dict(
++        rt=dict(required=True, type='str'),
++        direction=dict(choices=['import', 'export', 'both'], default='both'),
++        state=dict(choices=['present', 'absent'], default='present'),
++    )
++    
+     argument_spec = dict(
+         vrf=dict(required=True),
+         afi=dict(required=True, choices=['ipv4', 'ipv6']),
+         route_target_both_auto_evpn=dict(required=False, type='bool'),
++        route_targets=dict(type='list', elements='dict', options=route_targets_spec),
+         state=dict(choices=['present', 'absent'], default='present'),
+     )
+ 
+@@ -108,22 +180,59 @@ def main():
+         commands.append('no address-family %s unicast' % module.params['afi'])
+ 
+     elif module.params['state'] == 'present':
++        afi_commands = list()
++        afi_added = False
+ 
+         if current:
+-            have = 'route-target both auto evpn' in current
++            have_auto = 'route-target both auto evpn' in current
+             if module.params['route_target_both_auto_evpn'] is not None:
+-                want = bool(module.params['route_target_both_auto_evpn'])
+-                if want and not have:
+-                    commands.append('address-family %s unicast' % module.params['afi'])
+-                    commands.append('route-target both auto evpn')
+-                elif have and not want:
+-                    commands.append('address-family %s unicast' % module.params['afi'])
+-                    commands.append('no route-target both auto evpn')
+-
++                want_auto = bool(module.params['route_target_both_auto_evpn'])
++                if want_auto and not have_auto:
++                    afi_commands.append('route-target both auto evpn')
++                elif have_auto and not want_auto:
++                    afi_commands.append('no route-target both auto evpn')
++
++            # Handle route_targets when address-family already exists
++            if module.params['route_targets']:
++                for rt in module.params['route_targets']:
++                    afi_commands = match_current_rt(
++                        rt,
++                        rt.get('direction', 'both'),
++                        current,
++                        afi_commands
++                    )
+         else:
+-            commands.append('address-family %s unicast' % module.params['afi'])
++            # New address-family
++            afi_commands.append('address-family %s unicast' % module.params['afi'])
++            afi_added = True
+             if module.params['route_target_both_auto_evpn']:
+-                commands.append('route-target both auto evpn')
++                afi_commands.append('route-target both auto evpn')
++            
++            # Handle route_targets for new address-family
++            if module.params['route_targets']:
++                for rt in module.params['route_targets']:
++                    direction = rt.get('direction', 'both')
++                    state = rt['state']
++                    rt_value = rt['rt']
++                    
++                    if state == 'present':
++                        if direction in ('import', 'both'):
++                            afi_commands.append('route-target import %s' % rt_value)
++                        if direction in ('export', 'both'):
++                            afi_commands.append('route-target export %s' % rt_value)
++                    elif state == 'absent':
++                        if direction in ('import', 'both'):
++                            afi_commands.append('no route-target import %s' % rt_value)
++                        if direction in ('export', 'both'):
++                            afi_commands.append('no route-target export %s' % rt_value)
++
++        # Add address-family command if we have commands but didn't add it yet
++        if afi_commands and not afi_added:
++            afi_commands.insert(0, 'address-family %s unicast' % module.params['afi'])
++
++        # Add address-family and its commands to the main commands list
++        if afi_commands:
++            commands.extend(afi_commands)
+ 
+     if commands:
+         commands.insert(0, 'vrf context %s' % module.params['vrf'])
+diff --git a/test/units/modules/network/nxos/test_nxos_vrf_af.py b/test/units/modules/network/nxos/test_nxos_vrf_af.py
+index c26f480b24..c894add71a 100644
+--- a/test/units/modules/network/nxos/test_nxos_vrf_af.py
++++ b/test/units/modules/network/nxos/test_nxos_vrf_af.py
+@@ -62,3 +62,100 @@ class TestNxosVrfafModule(TestNxosModule):
+         self.assertEqual(sorted(result['commands']), sorted(['vrf context ntc',
+                                                              'address-family ipv4 unicast',
+                                                              'route-target both auto evpn']))
++
++    def test_nxos_vrf_af_route_targets_new_afi(self):
++        set_module_args(dict(
++            vrf='ntc',
++            afi='ipv4',
++            route_targets=[
++                {'rt': '65000:1000', 'direction': 'import', 'state': 'present'},
++                {'rt': '65000:2000', 'direction': 'export', 'state': 'present'}
++            ],
++            state='present'
++        ))
++        result = self.execute_module(changed=True)
++        self.assertEqual(sorted(result['commands']), sorted([
++            'vrf context ntc',
++            'address-family ipv4 unicast',
++            'route-target import 65000:1000',
++            'route-target export 65000:2000'
++        ]))
++
++    def test_nxos_vrf_af_route_targets_direction_both(self):
++        set_module_args(dict(
++            vrf='ntc',
++            afi='ipv4',
++            route_targets=[
++                {'rt': '65000:1000', 'direction': 'both', 'state': 'present'}
++            ],
++            state='present'
++        ))
++        result = self.execute_module(changed=True)
++        self.assertEqual(sorted(result['commands']), sorted([
++            'vrf context ntc',
++            'address-family ipv4 unicast',
++            'route-target import 65000:1000',
++            'route-target export 65000:1000'
++        ]))
++
++    def test_nxos_vrf_af_route_targets_idempotent(self):
++        # Test idempotency when route-target already exists
++        # The config must include the full VRF context path for NetworkConfig to parse it
++        self.get_config.return_value = """vrf context ntc
++  address-family ipv4 unicast
++    route-target import 65000:1000
++    route-target export 65000:1000"""
++        set_module_args(dict(
++            vrf='ntc',
++            afi='ipv4',
++            route_targets=[
++                {'rt': '65000:1000', 'direction': 'both', 'state': 'present'}
++            ],
++            state='present'
++        ))
++        result = self.execute_module(changed=False)
++        self.assertEqual(result['commands'], [])
++
++    def test_nxos_vrf_af_route_targets_remove(self):
++        # Test removing route-target
++        self.get_config.return_value = """vrf context ntc
++  address-family ipv4 unicast
++    route-target import 65000:1000
++    route-target export 65000:1000"""
++        set_module_args(dict(
++            vrf='ntc',
++            afi='ipv4',
++            route_targets=[
++                {'rt': '65000:1000', 'direction': 'both', 'state': 'absent'}
++            ],
++            state='present'
++        ))
++        result = self.execute_module(changed=True)
++        self.assertEqual(sorted(result['commands']), sorted([
++            'vrf context ntc',
++            'address-family ipv4 unicast',
++            'no route-target import 65000:1000',
++            'no route-target export 65000:1000'
++        ]))
++
++    def test_nxos_vrf_af_route_targets_mixed(self):
++        # Test mixed scenario - some present, some absent
++        # The existing config has import 65000:1000, we want to add export 65000:2000
++        self.get_config.return_value = """vrf context ntc
++  address-family ipv4 unicast
++    route-target import 65000:1000"""
++        set_module_args(dict(
++            vrf='ntc',
++            afi='ipv4',
++            route_targets=[
++                {'rt': '65000:1000', 'direction': 'import', 'state': 'present'},
++                {'rt': '65000:2000', 'direction': 'export', 'state': 'present'}
++            ],
++            state='present'
++        ))
++        result = self.execute_module(changed=True)
++        self.assertEqual(sorted(result['commands']), sorted([
++            'vrf context ntc',
++            'address-family ipv4 unicast',
++            'route-target export 65000:2000'
++        ]))

@@ -1,0 +1,22 @@
+{
+  "config": "silent_minimax_m27_run2",
+  "model": "MiniMax-M2.7-highspeed",
+  "set": "swe_bench_pro_python (266) \u2014 silent (peer-feeds-OFF) 2-agent rerun, MM-2.7 temp=0",
+  "instances": 266,
+  "trajectories": 532,
+  "api_calls": 39123,
+  "input_tokens": 49390133,
+  "output_tokens": 14656918,
+  "cost_usd_total": 32.4053,
+  "cost_per_instance_usd": 0.1218,
+  "tokens_per_instance": {
+    "input": 185677.2,
+    "output": 55101.2
+  },
+  "pricing_per_token": {
+    "input": 3e-07,
+    "output": 1.2e-06
+  },
+  "pass": 135,
+  "cost_per_pass_usd": 0.24
+}

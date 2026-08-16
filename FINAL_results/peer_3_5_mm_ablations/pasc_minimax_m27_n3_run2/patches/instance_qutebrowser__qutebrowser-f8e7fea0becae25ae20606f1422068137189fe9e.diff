@@ -1,0 +1,112 @@
+diff --git a/qutebrowser/config/configdata.yml b/qutebrowser/config/configdata.yml
+index e8eba9de3..f06a62646 100644
+--- a/qutebrowser/config/configdata.yml
++++ b/qutebrowser/config/configdata.yml
+@@ -385,6 +385,27 @@ qt.workarounds.locale:
+     However, It is expected that distributions shipping QtWebEngine 5.15.3
+     follow up with a proper fix soon, so it is disabled by default.
+ 
++
++qt.workarounds.disable_accelerated_2d_canvas:
++  type:
++    name: String
++    valid_values:
++      - always: Always disable the accelerated 2d canvas.
++      - never: Never disable the accelerated 2d canvas.
++      - auto: Disable only with Qt 6 and Chromium < 111.
++  default: auto
++  backend: QtWebEngine
++  restart: true
++  desc: >-
++    Disable the Chromium accelerated 2d canvas feature.
++
++    On some systems (such as those with certain Intel graphics devices),
++    the accelerated 2d canvas can cause rendering glitches on sites like
++    Google Sheets or PDF.js.
++
++    With 'auto' (the default), this is disabled with Qt 6 and a Chromium
++    version below 111.
++
+ ## auto_save
+ 
+ auto_save.interval:
+diff --git a/qutebrowser/config/qtargs.py b/qutebrowser/config/qtargs.py
+index 7513554b3..470187850 100644
+--- a/qutebrowser/config/qtargs.py
++++ b/qutebrowser/config/qtargs.py
+@@ -268,6 +268,16 @@ def _qtwebengine_args(
+         yield f'--{switch_name}=' + ','.join(f'{k}={v}' for k, v in values)
+ 
+     enabled_features, disabled_features = _qtwebengine_features(versions, special_flags)
++
++    # Handle accelerated 2d canvas workarounds
++    canvas_setting = config.val.qt.workarounds.disable_accelerated_2d_canvas
++    if canvas_setting == 'always':
++        disabled_features.append('CanvasAccelerated2d')
++    elif canvas_setting == 'auto':
++        # Only disable with Qt 6 and Chromium < 111
++        if versions.webengine >= utils.VersionNumber(6) and versions.chromium_major is not None and versions.chromium_major < 111:
++            disabled_features.append('CanvasAccelerated2d')
++
+     if enabled_features:
+         yield _ENABLE_FEATURES + ','.join(enabled_features)
+     if disabled_features:
+diff --git a/tests/unit/config/test_qtargs.py b/tests/unit/config/test_qtargs.py
+index 1cb149430..7fde2c229 100644
+--- a/tests/unit/config/test_qtargs.py
++++ b/tests/unit/config/test_qtargs.py
+@@ -51,6 +51,7 @@ def reduce_args(config_stub, version_patcher, monkeypatch):
+     config_stub.val.content.headers.referer = 'always'
+     config_stub.val.scrolling.bar = 'never'
+     config_stub.val.qt.chromium.experimental_web_platform_features = 'never'
++    config_stub.val.qt.workarounds.disable_accelerated_2d_canvas = 'never'
+     monkeypatch.setattr(qtargs.utils, 'is_mac', False)
+     # Avoid WebRTC pipewire feature
+     monkeypatch.setattr(qtargs.utils, 'is_linux', False)
+@@ -419,6 +420,46 @@ class TestWebEngineArgs:
+         expected = ['--disable-features=InstalledApp'] if has_workaround else []
+         assert disable_features_args == expected
+ 
++    @pytest.mark.parametrize('canvas_setting, qt_version, expected', [
++        # always: always disable
++        ('always', '5.15.2', True),
++        ('always', '6.5.0', True),
++        # never: never disable
++        ('never', '5.15.2', False),
++        ('never', '6.5.0', False),
++        # auto with Qt 5: don't disable
++        ('auto', '5.15.2', False),
++        ('auto', '5.15.9', False),
++        # auto with Qt 6 and Chromium < 111: disable
++        ('auto', '6.2.0', True),   # Chromium 90 < 111
++        ('auto', '6.3.1', True),   # Chromium 94 < 111
++        ('auto', '6.4.0', True),   # Chromium 102 < 111
++        ('auto', '6.5.0', True),   # Chromium 108 < 111
++        # auto with Qt 6 and Chromium >= 111: don't disable
++        ('auto', '6.6.0', False),  # Chromium 112 >= 111
++    ])
++    def test_disable_accelerated_2d_canvas(
++        self, parser, version_patcher, config_stub, canvas_setting, qt_version, expected
++    ):
++        known_chromium = version_patcher(qt_version)
++        if not known_chromium:
++            pytest.skip("Don't know associated Chromium version")
++
++        config_stub.val.qt.workarounds.disable_accelerated_2d_canvas = canvas_setting
++
++        parsed = parser.parse_args([])
++        args = qtargs.qt_args(parsed)
++        disable_features_args = [
++            arg for arg in args
++            if arg.startswith(qtargs._DISABLE_FEATURES)
++        ]
++
++        has_canvas_disabled = any(
++            'CanvasAccelerated2d' in arg for arg in disable_features_args
++        )
++        assert has_canvas_disabled == expected
++
++
+     @pytest.mark.parametrize('enabled', [True, False])
+     def test_media_keys(self, config_stub, parser, enabled):
+         config_stub.val.input.media_keys = enabled

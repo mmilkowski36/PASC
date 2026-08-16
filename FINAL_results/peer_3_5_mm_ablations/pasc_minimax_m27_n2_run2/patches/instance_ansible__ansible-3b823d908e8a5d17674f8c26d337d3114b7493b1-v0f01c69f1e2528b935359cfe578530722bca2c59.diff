@@ -1,0 +1,56 @@
+diff --git a/lib/ansible/parsing/dataloader.py b/lib/ansible/parsing/dataloader.py
+index db695ba8dd..579a9b3534 100644
+--- a/lib/ansible/parsing/dataloader.py
++++ b/lib/ansible/parsing/dataloader.py
+@@ -77,17 +77,38 @@ class DataLoader:
+         '''Backwards compat for now'''
+         return from_yaml(data, file_name, show_content, self._vault.secrets, json_only=json_only)
+ 
+-    def load_from_file(self, file_name: str, cache: bool = True, unsafe: bool = False, json_only: bool = False) -> t.Any:
+-        ''' Loads data from a file, which can contain either JSON or YAML.  '''
++    def load_from_file(self, file_name: str, cache: str | bool = 'vaulted', unsafe: bool = False, json_only: bool = False) -> t.Any:
++        ''' Loads data from a file, which can contain either JSON or YAML.
++
++        :arg cache: Controls caching. Options are:
++            - 'vaulted': Only cache files that are vault encrypted (default).
++            - 'none': Never cache files.
++            - True: Same as 'vaulted' for backwards compatibility.
++            - False: Same as 'none' for backwards compatibility.
++        '''
+ 
+         file_name = self.path_dwim(file_name)
+         display.debug("Loading data from %s" % file_name)
+ 
++        # Normalize cache parameter for backwards compatibility with bool values
++        if cache is True:
++            cache = 'vaulted'
++        elif cache is False:
++            cache = 'none'
++
+         # if the file has already been read in and cached, we'll
+         # return those results to avoid more file/vault operations
+-        if cache and file_name in self._FILE_CACHE:
++        if file_name in self._FILE_CACHE:
+             parsed_data = self._FILE_CACHE[file_name]
+         else:
++            # Check if the file is vault encrypted before reading/decrypting
++            is_vault = False
++            try:
++                with open(to_bytes(file_name), 'rb') as f:
++                    is_vault = is_encrypted_file(f)
++            except (IOError, OSError):
++                pass
++
+             # read the file contents and load the data structure from them
+             (b_file_data, show_content) = self._get_file_contents(file_name)
+ 
+@@ -95,7 +116,8 @@ class DataLoader:
+             parsed_data = self.load(data=file_data, file_name=file_name, show_content=show_content, json_only=json_only)
+ 
+             # cache the file contents for next time
+-            self._FILE_CACHE[file_name] = parsed_data
++            if cache == 'vaulted' and is_vault:
++                self._FILE_CACHE[file_name] = parsed_data
+ 
+         if unsafe:
+             return parsed_data

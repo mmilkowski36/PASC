@@ -1,0 +1,130 @@
+diff --git a/pytest.ini b/pytest.ini
+index e4d1ba065..46a22c5c8 100644
+--- a/pytest.ini
++++ b/pytest.ini
+@@ -57,8 +57,6 @@ qt_log_ignore =
+     # Qt 6.5 debug build
+     # WORKAROUND for https://www.riverbankcomputing.com/pipermail/pyqt/2023-March/045215.html
+     ^QObject::connect: Connecting from COMPAT signal \(QSocketNotifier::activated\(int\)\)$
+-    # Randomly started showing up on Qt 5.15.2
+-    ^QBackingStore::endPaint\(\) called with active painter; did you forget to destroy it or call QPainter::end\(\) on it?$
+ xfail_strict = true
+ filterwarnings =
+     error
+diff --git a/qutebrowser/misc/guiprocess.py b/qutebrowser/misc/guiprocess.py
+index 3a6ab156a..437363c29 100644
+--- a/qutebrowser/misc/guiprocess.py
++++ b/qutebrowser/misc/guiprocess.py
+@@ -20,6 +20,7 @@
+ """A QProcess which shows notifications in the GUI."""
+ 
+ import dataclasses
++import signal
+ import locale
+ import shlex
+ import shutil
+@@ -96,6 +97,10 @@ class ProcessOutcome:
+         assert self.code is not None
+         return self.status == QProcess.ExitStatus.NormalExit and self.code == 0
+ 
++    def was_sigterm(self) -> bool:
++        """Whether the process was terminated by SIGTERM."""
++        return self.status == QProcess.ExitStatus.CrashExit and self.code == signal.SIGTERM
++
+     def __str__(self) -> str:
+         if self.running:
+             return f"{self.what.capitalize()} is running."
+@@ -106,7 +111,8 @@ class ProcessOutcome:
+         assert self.code is not None
+ 
+         if self.status == QProcess.ExitStatus.CrashExit:
+-            return f"{self.what.capitalize()} crashed."
++            signal_name = signal.Signals(self.code).name
++            return f"{self.what.capitalize()} crashed with signal {signal_name}."
+         elif self.was_successful():
+             return f"{self.what.capitalize()} exited successfully."
+ 
+@@ -124,6 +130,8 @@ class ProcessOutcome:
+             return 'running'
+         elif self.status is None:
+             return 'not started'
++        elif self.was_sigterm():
++            return 'terminated'
+         elif self.status == QProcess.ExitStatus.CrashExit:
+             return 'crashed'
+         elif self.was_successful():
+@@ -321,14 +329,18 @@ class GUIProcess(QObject):
+ 
+         if self.outcome.was_successful():
+             if self.verbose:
+-                message.info(str(self.outcome))
++                message.info(str(self.outcome) + " See :process " + str(self.pid) + " for details.")
++            self._cleanup_timer.start()
++        elif self.outcome.was_sigterm():
++            if self.verbose:
++                message.info(str(self.outcome) + " See :process " + str(self.pid) + " for details.")
+             self._cleanup_timer.start()
+         else:
+             if self.stdout:
+                 log.procs.error("Process stdout:\n" + self.stdout.strip())
+             if self.stderr:
+                 log.procs.error("Process stderr:\n" + self.stderr.strip())
+-            message.error(str(self.outcome) + " See :process for details.")
++            message.error(str(self.outcome) + " See :process " + str(self.pid) + " for details.")
+ 
+     @pyqtSlot()
+     def _on_started(self) -> None:
+diff --git a/scripts/dev/ci/docker/Dockerfile.j2 b/scripts/dev/ci/docker/Dockerfile.j2
+index e26e449da..6a06faf82 100644
+--- a/scripts/dev/ci/docker/Dockerfile.j2
++++ b/scripts/dev/ci/docker/Dockerfile.j2
+@@ -7,10 +7,8 @@ RUN sed -i '/^# after the header/a[kde-unstable]\nInclude = /etc/pacman.d/mirror
+ RUN pacman -Sy --noconfirm archlinux-keyring
+ RUN pacman -Su --noconfirm \
+     git \
+-    {% if not webengine %}
+     python-tox \
+     python-distlib \
+-    {% endif %}
+     {% if qt6 %}
+       qt6-base \
+       qt6-declarative \
+@@ -22,10 +20,9 @@ RUN pacman -Su --noconfirm \
+       qt5-base \
+       qt5-declarative \
+       {% if webengine %}
+-        qt5-webengine \
+-        python-pyqtwebengine \
+-        python-pyqt5 \
++        qt5-webengine python-pyqtwebengine \
+       {% endif %}
++      python-pyqt5 \
+     {% endif %}
+     xorg-xinit \
+     xorg-server-xvfb \
+@@ -37,10 +34,7 @@ RUN pacman -Su --noconfirm \
+ {% if not webengine %}
+ RUN pacman -U --noconfirm \
+     https://archive.archlinux.org/packages/q/qt5-webkit/qt5-webkit-5.212.0alpha4-18-x86_64.pkg.tar.zst \
+-    https://archive.archlinux.org/packages/p/python-pyqt5/python-pyqt5-5.15.7-2-x86_64.pkg.tar.zst \
+-    https://archive.archlinux.org/packages/p/python/python-3.10.10-1-x86_64.pkg.tar.zst
+-RUN python3 -m ensurepip
+-RUN python3 -m pip install tox pyqt5-sip
++    https://archive.archlinux.org/packages/p/python-pyqt5/python-pyqt5-5.15.7-2-x86_64.pkg.tar.zst
+ {% endif %}
+ 
+ {% if qt6 %}
+diff --git a/tests/end2end/fixtures/quteprocess.py b/tests/end2end/fixtures/quteprocess.py
+index a30129beb..8fbd62eee 100644
+--- a/tests/end2end/fixtures/quteprocess.py
++++ b/tests/end2end/fixtures/quteprocess.py
+@@ -73,9 +73,6 @@ def is_ignored_lowlevel_message(message):
+         # fallback.
+         # INVALID: ", source: userscript:_qute_stylesheet (65)
+         '", source: userscript:_qute_stylesheet (65)',
+-
+-        # Randomly started showing up on Qt 5.15.2
+-        'QPaintDevice: Cannot destroy paint device that is being painted',
+     ]
+     return any(testutils.pattern_match(pattern=pattern, value=message)
+                for pattern in ignored_messages)

@@ -1,0 +1,212 @@
+diff --git a/qutebrowser/components/adblock.py b/qutebrowser/components/adblock.py
+index e15ee83ac..a44d5eae5 100644
+--- a/qutebrowser/components/adblock.py
++++ b/qutebrowser/components/adblock.py
+@@ -219,9 +219,9 @@ class HostBlocker:
+         self._blocked_hosts = set()
+ 
+         blocklists = config.val.content.blocking.hosts.lists
+-        dl = blockutils.BlocklistDownloads(
+-            blocklists, self._merge_file, self._on_lists_downloaded
+-        )
++        dl = blockutils.BlocklistDownloads(blocklists)
++        dl.single_download_finished.connect(self._merge_file)
++        dl.all_downloads_finished.connect(self._on_lists_downloaded)
+         dl.initiate()
+         return dl
+ 
+diff --git a/qutebrowser/components/braveadblock.py b/qutebrowser/components/braveadblock.py
+index 0831afb99..42c0c7a69 100644
+--- a/qutebrowser/components/braveadblock.py
++++ b/qutebrowser/components/braveadblock.py
+@@ -23,7 +23,6 @@ import io
+ import logging
+ import typing
+ import pathlib
+-import functools
+ 
+ from PyQt5.QtCore import QUrl
+ 
+@@ -204,10 +203,12 @@ class BraveAdBlocker:
+ 
+         filter_set = adblock.FilterSet()
+         blocklists = config.val.content.blocking.adblock.lists
+-        dl = blockutils.BlocklistDownloads(
+-            blocklists,
+-            functools.partial(self._on_download_finished, filter_set=filter_set),
+-            functools.partial(self._on_lists_downloaded, filter_set=filter_set),
++        dl = blockutils.BlocklistDownloads(blocklists)
++        dl.single_download_finished.connect(
++            lambda fileobj: self._on_download_finished(fileobj, filter_set)
++        )
++        dl.all_downloads_finished.connect(
++            lambda count: self._on_lists_downloaded(count, filter_set)
+         )
+         dl.initiate()
+         return dl
+diff --git a/qutebrowser/components/utils/blockutils.py b/qutebrowser/components/utils/blockutils.py
+index 23d906e70..b7d38449f 100644
+--- a/qutebrowser/components/utils/blockutils.py
++++ b/qutebrowser/components/utils/blockutils.py
+@@ -23,9 +23,8 @@
+ import typing
+ import os
+ import functools
+-import threading
+ 
+-from PyQt5.QtCore import QUrl
++from PyQt5.QtCore import QUrl, QObject, pyqtSignal
+ 
+ from qutebrowser.api import downloads, message, config
+ 
+@@ -40,18 +39,17 @@ class FakeDownload(downloads.TempDownload):
+         self.successful = True
+ 
+ 
+-class BlocklistDownloads:
++class BlocklistDownloads(QObject):
+     """Download blocklists from the given URLs.
+ 
++    Signals:
++        single_download_finished: Emitted when an individual download finishes.
++            Provides the file object associated with the finished download.
++        all_downloads_finished: Emitted when all registered downloads have 
++            finished. Provides the count of finished downloads.
++
+     Attributes:
+         _urls: The URLs to download.
+-        _user_cb_single:
+-            A user-provided function to be called when a single download has
+-            finished. The user is provided with the download object.
+-        _user_cb_all:
+-            A user-provided function to be called when all downloads have
+-            finished. The first argument to the function is the number of
+-            items downloaded.
+         _in_progress: The DownloadItems which are currently downloading.
+         _done_count: How many files have been read successfully.
+         _finished_registering_downloads:
+@@ -59,18 +57,19 @@ class BlocklistDownloads:
+             before all of the block-lists have been added to the download
+             queue, we don't call `_on_lists_downloaded`.
+         _started: Has the `initiate` method been called?
+-        _finished: Has `_user_cb_all` been called?
++        _finished: Has `all_downloads_finished` been emitted?
+     """
+ 
++    single_download_finished = pyqtSignal(object)
++    all_downloads_finished = pyqtSignal(int)
++
+     def __init__(
+         self,
+         urls: typing.List[QUrl],
+-        on_single_download: typing.Callable[[typing.IO[bytes]], typing.Any],
+-        on_all_downloaded: typing.Callable[[int], typing.Any],
++        parent: QObject = None,
+     ) -> None:
++        super().__init__(parent)
+         self._urls = urls
+-        self._user_cb_single = on_single_download
+-        self._user_cb_all = on_all_downloaded
+ 
+         self._in_progress = []  # type: typing.List[downloads.TempDownload]
+         self._done_count = 0
+@@ -84,7 +83,7 @@ class BlocklistDownloads:
+         self._started = True
+ 
+         if len(self._urls) == 0:
+-            self._user_cb_all(self._done_count)
++            self.all_downloads_finished.emit(self._done_count)
+             self._finished = True
+             return
+ 
+@@ -97,7 +96,7 @@ class BlocklistDownloads:
+             # completion callback yet. This happens when all downloads finish
+             # before we've set `_finished_registering_dowloads` to False.
+             self._finished = True
+-            self._user_cb_all(self._done_count)
++            self.all_downloads_finished.emit(self._done_count)
+ 
+     def _download_blocklist_url(self, url: QUrl) -> None:
+         """Take a blocklist url and queue it for download.
+@@ -140,7 +139,7 @@ class BlocklistDownloads:
+         self._on_download_finished(download)
+ 
+     def _on_download_finished(self, download: downloads.TempDownload) -> None:
+-        """Check if all downloads are finished and if so, trigger callback.
++        """Check if all downloads are finished and if so, emit signals.
+ 
+         Arguments:
+             download: The finished download.
+@@ -150,14 +149,12 @@ class BlocklistDownloads:
+             self._done_count += 1
+             assert not isinstance(download.fileobj, downloads.UnsupportedAttribute)
+             assert download.fileobj is not None
+-            try:
+-                # Call the user-provided callback
+-                self._user_cb_single(download.fileobj)
+-            finally:
+-                download.fileobj.close()
++            # Emit the signal for single download finished
++            # Consumer is responsible for closing the file when done
++            self.single_download_finished.emit(download.fileobj)
+         if not self._in_progress and self._finished_registering_downloads:
+             self._finished = True
+-            self._user_cb_all(self._done_count)
++            self.all_downloads_finished.emit(self._done_count)
+ 
+ 
+ def is_whitelisted_url(url: QUrl) -> bool:
+diff --git a/tests/unit/components/test_blockutils.py b/tests/unit/components/test_blockutils.py
+index 8c50d9ef4..59288dd6f 100644
+--- a/tests/unit/components/test_blockutils.py
++++ b/tests/unit/components/test_blockutils.py
+@@ -2,7 +2,7 @@ import typing
+ import os
+ import io
+ 
+-from PyQt5.QtCore import QUrl
++from PyQt5.QtCore import QUrl, QCoreApplication
+ 
+ import pytest
+ 
+@@ -38,6 +38,7 @@ def pretend_blocklists(tmpdir):
+ 
+ def test_blocklist_dl(pretend_blocklists):
+     num_single = 0
++    done_count = None
+ 
+     def on_single_download(download: typing.IO[bytes]) -> None:
+         nonlocal num_single
+@@ -47,17 +48,26 @@ def test_blocklist_dl(pretend_blocklists):
+             assert line.split(".")[-1].strip() in ("com", "net", "is")
+             num_lines += 1
+         assert num_lines >= 1
++        download.close()
+ 
+-    def on_all_downloaded(done_count: int) -> None:
+-        assert done_count == 10
++    def on_all_downloaded(count: int) -> None:
++        nonlocal done_count
++        done_count = count
+ 
+     list_qurls = [QUrl(l) for l in pretend_blocklists[0]]
+ 
+-    dl = blockutils.BlocklistDownloads(
+-        list_qurls, on_single_download, on_all_downloaded
+-    )
++    dl = blockutils.BlocklistDownloads(list_qurls)
++    dl.single_download_finished.connect(on_single_download)
++    dl.all_downloads_finished.connect(on_all_downloaded)
+     dl.initiate()
++    
++    # Process events to allow signal handling for local files
++    app = QCoreApplication.instance()
++    if app is not None:
++        app.processEvents()
++    
+     while dl._in_progress:
+-        pass
++        app.processEvents()
+ 
+     assert num_single == 10
++    assert done_count == 10

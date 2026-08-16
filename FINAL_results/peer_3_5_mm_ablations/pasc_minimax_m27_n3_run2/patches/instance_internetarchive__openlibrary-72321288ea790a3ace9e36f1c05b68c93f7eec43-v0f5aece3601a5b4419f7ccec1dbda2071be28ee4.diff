@@ -1,0 +1,34 @@
+diff --git a/openlibrary/solr/query_utils.py b/openlibrary/solr/query_utils.py
+index e255daebb..23a1cc1ba 100644
+--- a/openlibrary/solr/query_utils.py
++++ b/openlibrary/solr/query_utils.py
+@@ -266,3 +266,29 @@ def query_dict_to_str(
+             result += f' {op} '
+         result += f' {op} '.join(f'{k}:{v}' for k, v in unescaped.items())
+     return result
++
++
++def luqum_replace_field(query: Item, replacer: Callable[[str], str]) -> str:
++    """
++    Traverses the parsed query tree and rewrites each field name by applying
++    the provided replacer function, enabling normalization of `work.`-prefixed
++    fields in search queries.
++
++    :param query: Luqum query tree object
++    :param replacer: Callable that takes a string field name and returns a string
++    :return: The modified Luqum query serialized back to text
++
++    >>> tree = parser.parse('work.title:foo')
++    >>> luqum_replace_field(tree, lambda x: x.replace('work.', ''))
++    'title:foo'
++    >>> tree = parser.parse('work.title:foo AND work.author:bar')
++    >>> luqum_replace_field(tree, lambda x: x.replace('work.', ''))
++    'title:foo AND author:bar'
++    >>> tree = parser.parse('title:foo')
++    >>> luqum_replace_field(tree, lambda x: x.replace('work.', ''))
++    'title:foo'
++    """
++    for node, parents in luqum_traverse(query):
++        if isinstance(node, SearchField):
++            node.name = replacer(node.name)
++    return str(query)

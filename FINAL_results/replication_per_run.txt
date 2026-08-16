@@ -1,0 +1,202 @@
+================================================================================
+REPLICATION PACKAGE — per-run counts and test statistics
+SWE-Bench Pro Python subset (n=266)
+================================================================================
+
+Models:    DeepSeek-V4-Pro, MiniMax-M2.7
+Configs:   single, silent, pasc, federated
+Runs:      3 (run1, run2, run3)
+
+================================================================================
+TABLE 1 — PASS COUNTS AND COSTS (per run, 3-run averages)
+================================================================================
+DeepSeek-V4-Pro costs use the provider's current price ($0.435/M input cache-miss,
+$0.87/M output). MiniMax-M2.7 pricing is unchanged.
+
+Model              Config       Run      Pass     n   Pass%     Cost $
+--------------------------------------------------------------------------------
+DeepSeek-V4-Pro    single       run1      155   266  58.27%       9.49
+DeepSeek-V4-Pro    single       run2      146   266  54.89%       9.06
+DeepSeek-V4-Pro    single       run3      155   266  58.27%       8.64
+DeepSeek-V4-Pro    single       MEAN    152.0   266  57.14%       9.07
+DeepSeek-V4-Pro    silent       run1      155   266  58.27%      25.05
+DeepSeek-V4-Pro    silent       run2      155   266  58.27%      24.73
+DeepSeek-V4-Pro    silent       run3      161   266  60.53%      24.77
+DeepSeek-V4-Pro    silent       MEAN    157.0   266  59.02%      24.85
+DeepSeek-V4-Pro    pasc         run1      169   266  63.53%      22.27
+DeepSeek-V4-Pro    pasc         run2      158   266  59.40%      22.18
+DeepSeek-V4-Pro    pasc         run3      165   266  62.03%      22.98
+DeepSeek-V4-Pro    pasc         MEAN    164.0   266  61.65%      22.47
+DeepSeek-V4-Pro    federated    run1      162   266  60.90%      21.18
+DeepSeek-V4-Pro    federated    run2      164   266  61.65%      21.61
+DeepSeek-V4-Pro    federated    run3      155   266  58.27%      21.50
+DeepSeek-V4-Pro    federated    MEAN   160.33   266  60.28%      21.43
+
+MiniMax-M2.7       single       run1      142   266  53.38%      12.56
+MiniMax-M2.7       single       run2      137   266  51.50%      11.76
+MiniMax-M2.7       single       run3      136   266  51.13%      11.74
+MiniMax-M2.7       single       MEAN   138.33   266  52.01%      12.02
+MiniMax-M2.7       silent       run1      147   266  55.26%      30.45
+MiniMax-M2.7       silent       run2      135   266  50.75%      32.41
+MiniMax-M2.7       silent       run3      133   266  50.00%      28.82
+MiniMax-M2.7       silent       MEAN   138.33   266  52.01%      30.56
+MiniMax-M2.7       pasc         run1      159   266  59.77%      26.15
+MiniMax-M2.7       pasc         run2      147   266  55.26%      26.63
+MiniMax-M2.7       pasc         run3      151   266  56.77%      20.30
+MiniMax-M2.7       pasc         MEAN   152.33   266  57.27%      24.36
+MiniMax-M2.7       federated    run1      151   266  56.77%      17.80
+MiniMax-M2.7       federated    run2      152   266  57.14%      21.61
+MiniMax-M2.7       federated    run3      152   266  57.14%      22.56
+MiniMax-M2.7       federated    MEAN   151.67   266  57.02%      20.66
+
+
+FEDERATED — per-agent pass (deployable basis)
+--------------------------------------------------------------------------------
+Model              Run      agent_0   agent_1   UNION    $/pass UNION   $/pass deploy
+DeepSeek-V4-Pro    run1         158       160     162         0.5229           0.13
+DeepSeek-V4-Pro    run2         158       159     164         0.5271           0.14
+DeepSeek-V4-Pro    run3         152       151     155         0.5548           0.14
+DeepSeek-V4-Pro    MEAN       156.0    156.67   160.3         0.5346           0.14
+MiniMax-M2.7       run1         140       140     151         0.1179         0.1272
+MiniMax-M2.7       run2         142       137     152         0.1422         0.1549
+MiniMax-M2.7       run3         140       144     152         0.1484         0.1589
+MiniMax-M2.7       MEAN      140.67    140.33   151.7         0.1362         0.1470
+
+
+================================================================================
+TABLE 2 — CONTENTION COUNTS (silent vs pasc, per run, 3-run totals/means)
+================================================================================
+
+Model              Config   Run        n  co_edit  any_dest  sed_rev  full_rw
+--------------------------------------------------------------------------------
+DeepSeek-V4-Pro    silent   run1     266       42        30        0     6.50
+DeepSeek-V4-Pro    silent   run2     266       41        31        0     6.50
+DeepSeek-V4-Pro    silent   run3     266       48        32        0     6.75
+DeepSeek-V4-Pro    silent   TOTAL    798      131        93        0    19.75
+DeepSeek-V4-Pro    silent   MEAN     266    43.67      31.0      0.0    24.85
+DeepSeek-V4-Pro    silent   %              16.42%    11.65%    0.00%    9.90%
+DeepSeek-V4-Pro    pasc     run1     266       18        14        0     3.25
+DeepSeek-V4-Pro    pasc     run2     266       26        19        0     4.50
+DeepSeek-V4-Pro    pasc     run3     266       19        14        0     3.50
+DeepSeek-V4-Pro    pasc     TOTAL    798       63        47        0    11.25
+DeepSeek-V4-Pro    pasc     MEAN     266     21.0     15.67      0.0    22.47
+DeepSeek-V4-Pro    pasc     %               7.89%     5.89%    0.00%    5.64%
+
+MiniMax-M2.7       silent   run1     266      127       104        8       75
+MiniMax-M2.7       silent   run2     261      124        88        2       60
+MiniMax-M2.7       silent   run3     264      134        86        2       64
+MiniMax-M2.7       silent   TOTAL    791      385       278       12      199
+MiniMax-M2.7       silent   MEAN     266   128.33     92.67      4.0    66.33
+MiniMax-M2.7       silent   %              48.67%    35.15%    1.52%   25.16%
+MiniMax-M2.7       pasc     run1     266       67        46        0       40
+MiniMax-M2.7       pasc     run2     266      107        79        1       66
+MiniMax-M2.7       pasc     run3     266       44        28        0       22
+MiniMax-M2.7       pasc     TOTAL    798      218       153        1      128
+MiniMax-M2.7       pasc     MEAN     266    72.67      51.0     0.33    42.67
+MiniMax-M2.7       pasc     %              27.32%    19.17%    0.13%   16.04%
+
+
+================================================================================
+TEST STATISTICS
+================================================================================
+
+Table 2 — Paired McNemar per (model, run, signal)
+--------------------------------------------------------------------------------
+Model              Signal               Run   b(silent-only)  c(pasc-only)   chi2_cc     p_exact
+DeepSeek-V4-Pro    co_edit              run1              34            10    12.023    3.88e-04
+DeepSeek-V4-Pro    co_edit              run2              27            12     5.026        0.01
+DeepSeek-V4-Pro    co_edit              run3              35             6    19.122    4.87e-06
+DeepSeek-V4-Pro    any_destructive      run1              24             8     7.031        0.00
+DeepSeek-V4-Pro    any_destructive      run2              18             6     5.042        0.01
+DeepSeek-V4-Pro    any_destructive      run3              24             6     9.633        0.00
+DeepSeek-V4-Pro    sed_reversal         run1               0             0     0.000        0.25
+DeepSeek-V4-Pro    sed_reversal         run2               0             0     0.000        0.25
+DeepSeek-V4-Pro    sed_reversal         run3               0             0     0.000        0.25
+DeepSeek-V4-Pro    full_rewrite         run1              20             7     5.333        0.00
+DeepSeek-V4-Pro    full_rewrite         run2              15             7     2.227        0.03
+DeepSeek-V4-Pro    full_rewrite         run3              20             7     5.333        0.00
+
+MiniMax-M2.7       co_edit              run1              80            20    34.810    1.12e-09
+MiniMax-M2.7       co_edit              run2              53            35     3.284      0.0693
+MiniMax-M2.7       co_edit              run3              98             8    74.726      <1e-15
+MiniMax-M2.7       any_destructive      run1              70            12    39.622    4.11e-11
+MiniMax-M2.7       any_destructive      run2              36            27     1.016      0.3135
+MiniMax-M2.7       any_destructive      run3              64             6    46.414    2.44e-13
+MiniMax-M2.7       sed_reversal         run1               8             0     6.125      0.0078
+MiniMax-M2.7       sed_reversal         run2               2             1     0.000      1.0000
+MiniMax-M2.7       sed_reversal         run3               2             0     0.500      0.5000
+MiniMax-M2.7       full_rewrite         run1              44             9    21.811    1.22e-06
+MiniMax-M2.7       full_rewrite         run2              13            19     0.781      0.3771
+MiniMax-M2.7       full_rewrite         run3              45             3    35.021    1.31e-10
+
+
+Table 2 — Per-model CMH-pooled McNemar (3 strata each)
+--------------------------------------------------------------------------------
+Model              Signal                 Sum_b   Sum_c      chi2             p      MH-OR
+DeepSeek-V4-Pro    co_edit                   96      28    37.290      1.02e-09       0.86
+DeepSeek-V4-Pro    any_destructive           66      20    24.605      7.04e-07       0.82
+DeepSeek-V4-Pro    sed_reversal               —       —     undef       (b=c=0)          —
+DeepSeek-V4-Pro    full_rewrite              55      21    15.211      9.62e-05       0.65
+
+MiniMax-M2.7       co_edit                  231      63    96.000        <1e-15      3.667
+MiniMax-M2.7       any_destructive          170      45    72.674        <1e-15      3.778
+MiniMax-M2.7       sed_reversal              12       1     9.308        0.0023     12.000
+MiniMax-M2.7       full_rewrite             102      31    37.902      7.44e-10      3.290
+
+
+Table 2 — Full pooled CMH (6 strata, both models × 3 runs)
+--------------------------------------------------------------------------------
+Signal                 Sum_b   Sum_c     M     V      chi2             p      MH-OR
+co_edit                  327      91   236   418   133.244        <1e-15      3.593
+any_destructive          236      65   171   301    97.146        <1e-15      3.631
+sed_reversal              12       1    11    13     9.308        0.0023     12.000
+full_rewrite             157      52   105   209    52.751      3.79e-13      3.019
+
+
+================================================================================
+RQ1 — PASC vs single  (n_pool = 1596)
+================================================================================
+Pooled stratified McNemar: chi2=22.2, p=2.45e-06
+  discordant pasc-only=176, single-only=98
+Breslow-Day homogeneity: chi2=0.92, df=5, p=0.969
+Bootstrap risk difference: +4.89 pp, 95% CI = [+2.13, +7.33] pp
+GEE marginal: log-OR=+0.2002 (SE=0.0532), OR=1.222 [1.101, 1.356], p=1.66e-04
+GLMM (VB) conditional: log-OR=+0.5601 (SD=0.0858), OR=1.751 [1.480, 2.071]
+GLMM random effects (logit scale):
+  instance SD = 3.7923  (95% CI [3.4844, 4.1275]),  variance=14.3819,  ICC=81.05%
+  run SD      = 0.2701  (95% CI [0.1059, 0.6890]),  variance=0.0730,  ICC=0.41%
+  level-1 logistic variance (pi^2/3) = 3.2899
+
+RQ1 — PASC vs silent  (n_pool = 1596)
+Pooled stratified McNemar: chi2=15.21, p=9.64e-05
+Breslow-Day: chi2=4.26, p=0.513
+Bootstrap: +3.95 pp, 95% CI [+1.63, +6.33] pp
+GEE: OR=1.176 [1.070, 1.293], p=7.47e-04
+
+================================================================================
+RQ2 — silent vs single (TOST equivalence, ±5pp band)
+================================================================================
+Pooled stratified McNemar: chi2=0.82, p=0.3660
+Breslow-Day: chi2=2.67, p=0.751
+TOST pooled: p=4.64e-05, decision=EQUIVALENT
+TOST DeepSeek: diff=+1.88pp, p=0.0173, EQUIVALENT
+TOST MiniMax:  diff=+0.00pp, p=3.12e-04, EQUIVALENT
+GEE: OR=0.963 [0.872, 1.062], p=0.4490
+
+================================================================================
+RQ3 — Federated contrasts (n_pool = 1596 each)
+================================================================================
+PASC vs federated agent_0: chi2=13.34, p=2.60e-04  (pasc-only=160, agent_0-only=101)
+PASC vs federated agent_1: chi2=13.04, p=3.05e-04  (pasc-only=158, agent_1-only=100)
+PASC vs UNION (oracle):    chi2=0.71, p=0.3980  (pasc-only=125, union-only=112)
+
+================================================================================
+NOTES
+================================================================================
+- All counts are flagged instances out of 266 unless otherwise noted.
+- MM/silent/run3 has n=264 (2 instances missing in raw data); all other cells n=266.
+- Cost figures: DeepSeek = list price (no promo); MiniMax run1 = trajectory-visible cost (highspeed variant); MiniMax run2/run3 = trajectory-visible cost (lower bound; observed dashboard billing ~3.74x higher).
+- Federated $/pass: 'UNION' uses oracle best-of-2 (not deployable); 'deployable' uses mean per-agent pass.
+- CMH M = sum(b_i - c_i), V = sum(b_i + c_i), chi2 = M^2/V (1 df).
+- MH-OR (matched-pair) = Σb / Σc. 'infinity' indicates Σc = 0.
+- GLMM uses statsmodels BinomialBayesMixedGLM with VB fit; random effects on logit scale.

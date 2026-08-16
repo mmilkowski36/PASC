@@ -1,0 +1,60 @@
+diff --git a/qutebrowser/config/configtypes.py b/qutebrowser/config/configtypes.py
+index 7b5125b1c..7139c6a32 100644
+--- a/qutebrowser/config/configtypes.py
++++ b/qutebrowser/config/configtypes.py
+@@ -1001,16 +1001,16 @@ class QtColor(BaseType):
+     * `hsv(h, s, v)` / `hsva(h, s, v, a)` (values 0-255, hue 0-359)
+     """
+ 
+-    def _parse_value(self, val: str) -> int:
++    def _parse_value(self, val: str, is_hue: bool = False) -> int:
+         try:
+             return int(val)
+         except ValueError:
+             pass
+ 
+-        mult = 255.0
++        mult = 359.0 if is_hue else 255.0
+         if val.endswith('%'):
+             val = val[:-1]
+-            mult = 255.0 / 100
++            mult = 359.0 / 100 if is_hue else 255.0 / 100
+ 
+         try:
+             return int(float(val) * mult)
+@@ -1029,7 +1029,15 @@ class QtColor(BaseType):
+             openparen = value.index('(')
+             kind = value[:openparen]
+             vals = value[openparen+1:-1].split(',')
+-            int_vals = [self._parse_value(v) for v in vals]
++            # For HSV/HSVA, the first value (hue) should be scaled to 359
++            # For RGB/RGBA, all values should be scaled to 255
++            if kind in ('hsv', 'hsva'):
++                int_vals = [self._parse_value(v, is_hue=(idx == 0))
++                            for idx, v in enumerate(vals)]
++            elif kind in ('rgb', 'rgba'):
++                int_vals = [self._parse_value(v, is_hue=False) for v in vals]
++            else:
++                raise configexc.ValidationError(value, "must be a valid color")
+             if kind == 'rgba' and len(int_vals) == 4:
+                 return QColor.fromRgb(*int_vals)
+             elif kind == 'rgb' and len(int_vals) == 3:
+diff --git a/tests/unit/config/test_configtypes.py b/tests/unit/config/test_configtypes.py
+index 7d7021770..eef6ce151 100644
+--- a/tests/unit/config/test_configtypes.py
++++ b/tests/unit/config/test_configtypes.py
+@@ -1250,11 +1250,9 @@ class TestQtColor:
+ 
+         ('rgba(255, 255, 255, 1.0)', QColor.fromRgb(255, 255, 255, 255)),
+ 
+-        # this should be (36, 25, 25) as hue goes to 359
+-        # however this is consistent with Qt's CSS parser
+-        # https://bugreports.qt.io/browse/QTBUG-70897
+-        ('hsv(10%,10%,10%)', QColor.fromHsv(25, 25, 25)),
+-        ('hsva(10%,20%,30%,40%)', QColor.fromHsv(25, 51, 76, 102)),
++        # Hue should be scaled to 359, sat/val to 255
++        ('hsv(10%,10%,10%)', QColor.fromHsv(35, 25, 25)),
++        ('hsva(10%,20%,30%,40%)', QColor.fromHsv(35, 51, 76, 102)),
+     ])
+     def test_valid(self, klass, val, expected):
+         assert klass().to_py(val) == expected

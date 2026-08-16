@@ -1,0 +1,240 @@
+diff --git a/lib/ansible/module_utils/basic.py b/lib/ansible/module_utils/basic.py
+index 608f39017d..92962e2b58 100644
+--- a/lib/ansible/module_utils/basic.py
++++ b/lib/ansible/module_utils/basic.py
+@@ -28,6 +28,9 @@ FILE_ATTRIBUTES = {
+     'Z': 'compresseddirty',
+ }
+ 
++# Sentinel value used to mark keys/values that should be replaced due to sensitive content
++VALUE_SPECIFIED_IN_NO_LOG_PARAMETER = 'VALUE_SPECIFIED_IN_NO_LOG_PARAMETER'
++
+ # Ansible modules can be written in any language.
+ # The functions available here can be used to do many common tasks,
+ # to simplify development of Python modules.
+@@ -411,7 +414,7 @@ def remove_values(value, no_log_strings):
+         old_data, new_data = deferred_removals.popleft()
+         if isinstance(new_data, Mapping):
+             for old_key, old_elem in old_data.items():
+-                new_key = _remove_values_conditions(old_key, no_log_strings, deferred_removals)
++                new_key = old_key
+                 new_elem = _remove_values_conditions(old_elem, no_log_strings, deferred_removals)
+                 new_data[new_key] = new_elem
+         else:
+@@ -427,6 +430,170 @@ def remove_values(value, no_log_strings):
+     return new_value
+ 
+ 
++# Constant for keys that should never be modified in URI module responses
++NO_MODIFY_KEYS = frozenset([
++    'msg', 'exception', 'warnings', 'deprecations', 'failed', 'skipped',
++    'changed', 'rc', 'stdout', 'stderr', 'elapsed', 'path', 'location',
++    'content_type',
++])
++
++
++def _sanitize_keys_conditions(obj, no_log_strings, ignore_keys, deferred_removals):
++    """
++    Helper function for :meth:`sanitize_keys`.
++
++    :arg obj: The object to check for keys that need to be sanitized
++    :arg no_log_strings: list of strings which must be stripped out of any keys
++    :arg ignore_keys: frozenset of exact key names that should not be sanitized
++    :arg deferred_removals: List which holds information about nested
++        containers that have to be iterated for key sanitization.
++    :returns: A new container with sanitized keys.
++
++    ``deferred_removals`` is added to as a side-effect of this function.
++    """
++    if isinstance(obj, (text_type, binary_type)):
++        # Non-mapping types pass through unchanged
++        return obj
++
++    if isinstance(obj, Mapping):
++        new_obj = type(obj)()
++        deferred_removals.append((obj, new_obj))
++        return new_obj
++
++    if isinstance(obj, Sequence):
++        # Tuples are immutable, so use a list to build up the new sequence
++        if isinstance(obj, tuple):
++            new_obj = []
++        else:
++            new_obj = type(obj)()
++        deferred_removals.append((obj, new_obj))
++        return new_obj
++
++    if isinstance(obj, Set):
++        new_obj = type(obj)()
++        deferred_removals.append((obj, new_obj))
++        return new_obj
++
++    # For other types (numbers, booleans, None, datetime), return unchanged
++    return obj
++
++
++def sanitize_keys(obj, no_log_strings, ignore_keys=frozenset()):
++    """Remove sensitive strings from mapping keys.
++
++    :arg obj: The container object whose keys may need sanitizing. Non-container
++        objects are returned unchanged.
++    :arg no_log_strings: An iterable of strings whose occurrences in key names
++        must be removed or masked.
++    :arg ignore_keys: A frozenset of exact key names that should not be
++        sanitized. Defaults to an empty frozenset.
++    :returns: An object of the same structural type as ``obj``, but with keys
++        that contained any of the ``no_log_strings`` values sanitized.
++
++    This function recursively processes containers and produces a new container
++    in which any key names matching or containing sensitive strings from
++    ``no_log_strings`` are cleaned, except for keys explicitly listed in
++    ``ignore_keys`` or prefixed with ``_ansible``.
++    """
++    # Convert no_log_strings to list of native strings
++    no_log_strings = [to_native(s, errors='surrogate_or_strict') for s in no_log_strings]
++    no_log_strings_set = set(no_log_strings)
++
++    deferred_removals = deque()
++    new_obj = _sanitize_keys_conditions(obj, no_log_strings_set, ignore_keys, deferred_removals)
++
++    while deferred_removals:
++        old_obj, new_container = deferred_removals.popleft()
++
++        if isinstance(new_container, Mapping):
++            for old_key, old_value in old_obj.items():
++                # Convert key to native string for comparison
++                key_is_text = isinstance(old_key, text_type)
++                key_is_binary = isinstance(old_key, binary_type)
++
++                if key_is_text:
++                    native_key = to_native(old_key, errors='surrogate_or_strict')
++                elif key_is_binary:
++                    native_key = to_native(old_key, errors='surrogate_or_strict')
++                else:
++                    native_key = to_native(str(old_key), errors='surrogate_or_strict')
++
++                # Check if key should be ignored
++                should_ignore = native_key in ignore_keys or native_key.startswith('_ansible')
++
++                if should_ignore:
++                    # Key should not be sanitized - pass through unchanged
++                    new_key = old_key
++                else:
++                    # Check for exact match - replace key entirely with sentinel
++                    if native_key in no_log_strings_set:
++                        new_key = VALUE_SPECIFIED_IN_NO_LOG_PARAMETER
++                    else:
++                        # Check for substring match and mask the sensitive portion
++                        new_key = native_key
++                        for sensitive_str in no_log_strings_set:
++                            if sensitive_str in native_key:
++                                new_key = native_key.replace(sensitive_str, '*' * 8)
++                        
++                        # Convert back to appropriate type
++                        if key_is_binary:
++                            new_key = to_bytes(new_key, encoding='utf-8', errors='surrogate_then_replace')
++                        elif key_is_text:
++                            new_key = to_text(new_key, encoding='utf-8', errors='surrogate_then_replace')
++
++                # Process the value recursively - only if it's a container type
++                if isinstance(old_value, Mapping):
++                    new_value = type(old_value)()
++                    deferred_removals.append((old_value, new_value))
++                elif isinstance(old_value, Sequence) and not isinstance(old_value, (text_type, binary_type)):
++                    new_value = type(old_value)()
++                    deferred_removals.append((old_value, new_value))
++                elif isinstance(old_value, Set):
++                    new_value = type(old_value)()
++                    deferred_removals.append((old_value, new_value))
++                else:
++                    # Scalar values (strings, numbers, bool, None, datetime) pass through unchanged
++                    new_value = old_value
++
++                new_container[new_key] = new_value
++
++        elif isinstance(new_container, Sequence):
++            for elem in old_obj:
++                # Only process container types recursively
++                if isinstance(elem, (Mapping, Set)):
++                    new_elem = type(elem)()
++                    deferred_removals.append((elem, new_elem))
++                    new_container.append(new_elem)
++                elif isinstance(elem, Sequence) and not isinstance(elem, (text_type, binary_type)):
++                    new_elem = type(elem)()
++                    deferred_removals.append((elem, new_elem))
++                    new_container.append(new_elem)
++                else:
++                    # Scalar values pass through unchanged
++                    new_container.append(elem)
++
++        elif isinstance(new_container, Set):
++            for elem in old_obj:
++                if isinstance(elem, (Mapping, Set)):
++                    new_elem = type(elem)()
++                    deferred_removals.append((elem, new_elem))
++                    new_container.add(new_elem)
++                elif isinstance(elem, Sequence) and not isinstance(elem, (text_type, binary_type)):
++                    new_elem = type(elem)()
++                    deferred_removals.append((elem, new_elem))
++                    new_container.add(new_elem)
++                else:
++                    # Scalar values pass through unchanged
++                    new_container.add(elem)
++
++    # Convert list back to tuple if original was a tuple
++    if isinstance(new_obj, list) and isinstance(obj, tuple):
++        return tuple(new_obj)
++
++    return new_obj
++
++
++
+ def heuristic_log_sanitize(data, no_log_values=None):
+     ''' Remove strings that look like passwords from log messages '''
+     # Currently filters:
+diff --git a/lib/ansible/modules/uri.py b/lib/ansible/modules/uri.py
+index 1db9b931f3..e5567c05a4 100644
+--- a/lib/ansible/modules/uri.py
++++ b/lib/ansible/modules/uri.py
+@@ -383,7 +383,7 @@ import shutil
+ import sys
+ import tempfile
+ 
+-from ansible.module_utils.basic import AnsibleModule
++from ansible.module_utils.basic import AnsibleModule, sanitize_keys, NO_MODIFY_KEYS
+ from ansible.module_utils.six import PY2, iteritems, string_types
+ from ansible.module_utils.six.moves.urllib.parse import urlencode, urlsplit
+ from ansible.module_utils._text import to_native, to_text
+@@ -734,6 +734,10 @@ def main():
+     else:
+         u_content = to_text(content, encoding=content_encoding)
+ 
++    # Sanitize keys in the response if we have no_log_values
++    if module.no_log_values:
++        uresp = sanitize_keys(uresp, module.no_log_values, NO_MODIFY_KEYS)
++
+     if resp['status'] not in status_code:
+         uresp['msg'] = 'Status code was %s and not %s: %s' % (resp['status'], status_code, uresp.get('msg', ''))
+         if return_content:
+diff --git a/test/units/module_utils/basic/test_no_log.py b/test/units/module_utils/basic/test_no_log.py
+index 80f093bf4f..93c3c2c615 100644
+--- a/test/units/module_utils/basic/test_no_log.py
++++ b/test/units/module_utils/basic/test_no_log.py
+@@ -105,7 +105,7 @@ class TestRemoveValues(unittest.TestCase):
+                 'three': [
+                     OMIT, 'musketeers', None, {
+                         'ping': OMIT,
+-                        OMIT: [
++                        'base': [
+                             OMIT, 'raquets'
+                         ]
+                     }
+@@ -115,7 +115,7 @@ class TestRemoveValues(unittest.TestCase):
+         (
+             {'key-password': 'value-password'},
+             frozenset(['password']),
+-            {'key-********': 'value-********'},
++            {'key-password': 'value-********'},
+         ),
+         (
+             'This sentence has an enigma wrapped in a mystery inside of a secret. - mr mystery',

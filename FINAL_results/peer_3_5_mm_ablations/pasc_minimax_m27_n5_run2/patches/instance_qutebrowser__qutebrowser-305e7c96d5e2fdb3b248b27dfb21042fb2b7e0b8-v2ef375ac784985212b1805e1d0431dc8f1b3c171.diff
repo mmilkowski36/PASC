@@ -1,0 +1,117 @@
+diff --git a/qutebrowser/browser/commands.py b/qutebrowser/browser/commands.py
+index 6628d6f21..bfdbce11f 100644
+--- a/qutebrowser/browser/commands.py
++++ b/qutebrowser/browser/commands.py
+@@ -900,7 +900,7 @@ class CommandDispatcher:
+         tabbed_browser.widget.setCurrentWidget(tab)
+ 
+     @cmdutils.register(instance='command-dispatcher', scope='window')
+-    @cmdutils.argument('index', choices=['last', 'stack-next', 'stack-prev'])
++    @cmdutils.argument('index', completion=miscmodels.tab_focus)
+     @cmdutils.argument('count', value=cmdutils.Value.count)
+     def tab_focus(self, index: typing.Union[str, int] = None,
+                   count: int = None, no_last: bool = False) -> None:
+diff --git a/qutebrowser/completion/models/miscmodels.py b/qutebrowser/completion/models/miscmodels.py
+index 14f9a1163..dcdab82db 100644
+--- a/qutebrowser/completion/models/miscmodels.py
++++ b/qutebrowser/completion/models/miscmodels.py
+@@ -179,3 +179,33 @@ def window(*, info):
+     model.add_category(listcategory.ListCategory("Windows", windows))
+ 
+     return model
++
++
++def tab_focus(*, info):
++    """A model to complete on tabs in the current window.
++
++    Used for the tab-focus command.
++    """
++    model = completionmodel.CompletionModel(column_widths=(6, 40, 54))
++
++    tabs = []
++    win_id = info.win_id
++    tabbed_browser = objreg.get('tabbed-browser', scope='window',
++                                window=win_id)
++
++    for idx in range(tabbed_browser.widget.count()):
++        tab = tabbed_browser.widget.widget(idx)
++        tabs.append(("{}/{}".format(win_id, idx + 1),
++                     tab.url().toDisplayString(),
++                     tabbed_browser.widget.page_title(idx)))
++
++    model.add_category(listcategory.ListCategory(str(win_id), tabs, sort=False))
++
++    special = [
++        ("last", "Focus the last-focused tab", None),
++        ("stack-next", "Go forward through a stack of focused tabs", None),
++        ("stack-prev", "Go backward through a stack of focused tabs", None),
++    ]
++    model.add_category(listcategory.ListCategory("Special", special))
++
++    return model
+diff --git a/tests/unit/completion/test_models.py b/tests/unit/completion/test_models.py
+index f2f3bb47b..5d9d5f970 100644
+--- a/tests/unit/completion/test_models.py
++++ b/tests/unit/completion/test_models.py
+@@ -1144,3 +1144,61 @@ def test_url_completion_benchmark(benchmark, info,
+         model.set_pattern('ex 123')
+ 
+     benchmark(bench)
++
++
++def test_tab_focus_completion(qtmodeltester, fake_web_tab, win_registry,
++                              tabbed_browser_stubs, info):
++    """Test tab_focus completion model shows tabs from current window only."""
++    tabbed_browser_stubs[0].widget.tabs = [
++        fake_web_tab(QUrl('https://github.com'), 'GitHub', 0),
++        fake_web_tab(QUrl('https://wikipedia.org'), 'Wikipedia', 1),
++        fake_web_tab(QUrl('https://duckduckgo.com'), 'DuckDuckGo', 2),
++    ]
++    tabbed_browser_stubs[1].widget.tabs = [
++        fake_web_tab(QUrl('https://wiki.archlinux.org'), 'ArchWiki', 0),
++    ]
++    info.win_id = 0
++    model = miscmodels.tab_focus(info=info)
++    model.set_pattern('')
++    qtmodeltester.check(model)
++
++    _check_completions(model, {
++        '0': [
++            ('0/1', 'https://github.com', 'GitHub'),
++            ('0/2', 'https://wikipedia.org', 'Wikipedia'),
++            ('0/3', 'https://duckduckgo.com', 'DuckDuckGo')
++        ],
++        'Special': [
++            ('last', 'Focus the last-focused tab', ''),
++            ('stack-next', 'Go forward through a stack of focused tabs', ''),
++            ('stack-prev', 'Go backward through a stack of focused tabs', ''),
++        ]
++    })
++
++
++def test_tab_focus_completion_win_id1(qtmodeltester, fake_web_tab, win_registry,
++                                      tabbed_browser_stubs, info):
++    """Test tab_focus completion model with win_id=1."""
++    tabbed_browser_stubs[0].widget.tabs = [
++        fake_web_tab(QUrl('https://github.com'), 'GitHub', 0),
++    ]
++    tabbed_browser_stubs[1].widget.tabs = [
++        fake_web_tab(QUrl('https://wiki.archlinux.org'), 'ArchWiki', 0),
++        fake_web_tab(QUrl('https://python.org'), 'Python', 1),
++    ]
++    info.win_id = 1
++    model = miscmodels.tab_focus(info=info)
++    model.set_pattern('')
++    qtmodeltester.check(model)
++
++    _check_completions(model, {
++        '1': [
++            ('1/1', 'https://wiki.archlinux.org', 'ArchWiki'),
++            ('1/2', 'https://python.org', 'Python'),
++        ],
++        'Special': [
++            ('last', 'Focus the last-focused tab', ''),
++            ('stack-next', 'Go forward through a stack of focused tabs', ''),
++            ('stack-prev', 'Go backward through a stack of focused tabs', ''),
++        ]
++    })

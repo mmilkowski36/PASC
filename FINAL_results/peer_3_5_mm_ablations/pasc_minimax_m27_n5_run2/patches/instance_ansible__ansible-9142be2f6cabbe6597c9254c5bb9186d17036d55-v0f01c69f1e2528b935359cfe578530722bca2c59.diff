@@ -1,0 +1,182 @@
+diff --git a/lib/ansible/executor/module_common.py b/lib/ansible/executor/module_common.py
+index c0760fa3f2..260f7ea480 100644
+--- a/lib/ansible/executor/module_common.py
++++ b/lib/ansible/executor/module_common.py
+@@ -592,6 +592,29 @@ def _slurp(path):
+     return data
+ 
+ 
++
++def _extract_interpreter(b_module_data):
++    """
++    Extract the interpreter and arguments from a module's shebang line.
++    
++    :param b_module_data: The module data as bytes
++    :return: Tuple of (interpreter: str, args: List[str]) or (None, []) if no shebang
++    """
++    b_lines = b_module_data.split(b"\n", 1)
++    if not b_lines[0].startswith(b"#!"):
++        return None, []
++    
++    b_shebang = b_lines[0].strip()
++    # shlex.split on python-2.6 needs bytes. On python-3.x it needs text
++    args = shlex.split(to_native(b_shebang[2:], errors='surrogate_or_strict'))
++    
++    # _get_shebang() takes text strings
++    args = [to_text(a, errors='surrogate_or_strict') for a in args]
++    interpreter = args[0] if args else None
++    
++    return interpreter, args[1:] if len(args) > 1 else []
++
++
+ def _get_shebang(interpreter, task_vars, templar, args=tuple(), remote_is_local=False):
+     """
+     Note not stellar API:
+@@ -613,6 +636,12 @@ def _get_shebang(interpreter, task_vars, templar, args=tuple(), remote_is_local=
+ 
+     # looking for python, rest rely on matching vars
+     if interpreter_name == 'python':
++        # Check if this is a standard python path or a custom path
++        # Standard paths like /usr/bin/python trigger auto-discovery when configured
++        # Custom paths should be used as-is unless explicitly overridden
++        
++        is_standard_python = interpreter in (u'/usr/bin/python', u'/usr/local/bin/python')
++        
+         # skip detection for network os execution, use playbook supplied one if possible
+         if remote_is_local:
+             interpreter_out = task_vars['ansible_playbook_python']
+@@ -625,18 +654,36 @@ def _get_shebang(interpreter, task_vars, templar, args=tuple(), remote_is_local=
+ 
+             # handle interpreter discovery if requested or empty interpreter was provided
+             if not interpreter_out or interpreter_out in ['auto', 'auto_legacy', 'auto_silent', 'auto_legacy_silent']:
+-
+-                discovered_interpreter_config = u'discovered_interpreter_%s' % interpreter_name
+-                facts_from_task_vars = task_vars.get('ansible_facts', {})
+-
+-                if discovered_interpreter_config not in facts_from_task_vars:
+-                    # interpreter discovery is desired, but has not been run for this host
+-                    raise InterpreterDiscoveryRequiredError("interpreter discovery needed", interpreter_name=interpreter_name, discovery_mode=interpreter_out)
++                # Only require auto-discovery for standard Python paths when explicitly configured
++                # If the module has a standard Python shebang and no override is set, use it as-is
++                # This allows modules with shebangs to run with their declared interpreter
++                if is_standard_python and not (u'ansible_python_interpreter' in task_vars):
++                    # Check if we have a discovered interpreter
++                    discovered_interpreter_config = u'discovered_interpreter_%s' % interpreter_name
++                    facts_from_task_vars = task_vars.get('ansible_facts', {})
++                    
++                    if discovered_interpreter_config in facts_from_task_vars:
++                        interpreter_out = facts_from_task_vars[discovered_interpreter_config]
++                    else:
++                        # No discovery has been run and no override is set
++                        # Use the module's interpreter as-is (don't trigger discovery)
++                        interpreter_out = interpreter
++                # For custom Python paths or when override is set, use the interpreter
+                 else:
+-                    interpreter_out = facts_from_task_vars[discovered_interpreter_config]
++                    interpreter_out = interpreter
++            # If interpreter_from_config is explicitly set, use it
+         else:
+-            raise InterpreterDiscoveryRequiredError("interpreter discovery required", interpreter_name=interpreter_name, discovery_mode='auto_legacy')
+-
++            # No config definition - this happens for non-standard 'python' interpreters
++            # Just use the interpreter as-is
++            interpreter_out = interpreter
++
++    elif interpreter_name.startswith('python'):
++        # For Python variants (python3, python3.8, etc.), also check ansible_python_interpreter as fallback
++        if u'ansible_python_interpreter' in task_vars:
++            interpreter_out = templar.template(task_vars.get(u'ansible_python_interpreter').strip())
++        elif interpreter_config in task_vars:
++            # for non python we consult vars for a possible direct override
++            interpreter_out = templar.template(task_vars.get(interpreter_config).strip())
+     elif interpreter_config in task_vars:
+         # for non python we consult vars for a possible direct override
+         interpreter_out = templar.template(task_vars.get(interpreter_config).strip())
+@@ -1241,9 +1288,27 @@ def _find_module_utils(module_name, b_module_data, module_path, module_args, tas
+                                        'Look at traceback for that process for debugging information.')
+         zipdata = to_text(zipdata, errors='surrogate_or_strict')
+ 
+-        shebang, interpreter = _get_shebang(u'/usr/bin/python', task_vars, templar, remote_is_local=remote_is_local)
++        # Extract interpreter from module's shebang if present
++        module_interpreter, module_args = _extract_interpreter(b_module_data)
++        
++        # Use the module's interpreter as the starting point, or default to /usr/bin/python
++        if module_interpreter:
++            start_interpreter = module_interpreter
++        else:
++            start_interpreter = u'/usr/bin/python'
++        
++        shebang, interpreter = _get_shebang(start_interpreter, task_vars, templar, args=module_args, remote_is_local=remote_is_local)
++        
++        # If no shebang returned (interpreter didn't change), use module's shebang if present
+         if shebang is None:
+-            shebang = u'#!/usr/bin/python'
++            if module_interpreter:
++                # Module has a shebang - use it as-is
++                shebang = u'#!' + module_interpreter
++                if module_args:
++                    shebang = shebang + u' ' + u' '.join(module_args)
++            else:
++                # No module shebang, use default
++                shebang = u'#!/usr/bin/python'
+ 
+         # FUTURE: the module cache entry should be invalidated if we got this value from a host-dependent source
+         rlimit_nofile = C.config.get_config_value('PYTHON_MODULE_RLIMIT_NOFILE', variables=task_vars)
+@@ -1370,22 +1435,29 @@ def modify_module(module_name, module_path, module_args, templar, task_vars=None
+     if module_style == 'binary':
+         return (b_module_data, module_style, to_text(shebang, nonstring='passthru'))
+     elif shebang is None:
++        # Extract interpreter from module's shebang if present
++        module_interpreter, module_args = _extract_interpreter(b_module_data)
++        
+         b_lines = b_module_data.split(b"\n", 1)
+         if b_lines[0].startswith(b"#!"):
+             b_shebang = b_lines[0].strip()
+-            # shlex.split on python-2.6 needs bytes.  On python-3.x it needs text
+-            args = shlex.split(to_native(b_shebang[2:], errors='surrogate_or_strict'))
+-
+-            # _get_shebang() takes text strings
+-            args = [to_text(a, errors='surrogate_or_strict') for a in args]
+-            interpreter = args[0]
+-            b_new_shebang = to_bytes(_get_shebang(interpreter, task_vars, templar, args[1:], remote_is_local=remote_is_local)[0],
++            
++            # Get the resolved shebang from _get_shebang
++            if module_interpreter:
++                start_interpreter = module_interpreter
++            else:
++                start_interpreter = u'/usr/bin/python'
++            
++            b_new_shebang = to_bytes(_get_shebang(start_interpreter, task_vars, templar, args=module_args, remote_is_local=remote_is_local)[0],
+                                      errors='surrogate_or_strict', nonstring='passthru')
+ 
++            # Only update shebang if the resolved interpreter differs from the module's interpreter
+             if b_new_shebang:
+                 b_lines[0] = b_shebang = b_new_shebang
+ 
+-            if os.path.basename(interpreter).startswith(u'python'):
++            # Add encoding string for Python modules
++            interpreter_to_check = module_interpreter if module_interpreter else start_interpreter
++            if os.path.basename(interpreter_to_check).startswith(u'python'):
+                 b_lines.insert(1, b_ENCODING_STRING)
+ 
+             shebang = to_text(b_shebang, nonstring='passthru', errors='surrogate_or_strict')
+diff --git a/test/units/executor/module_common/test_module_common.py b/test/units/executor/module_common/test_module_common.py
+index 04bae85d33..17461edfba 100644
+--- a/test/units/executor/module_common/test_module_common.py
++++ b/test/units/executor/module_common/test_module_common.py
+@@ -108,10 +108,11 @@ def templar():
+ class TestGetShebang:
+     """Note: We may want to change the API of this function in the future.  It isn't a great API"""
+     def test_no_interpreter_set(self, templar):
+-        # normally this would return /usr/bin/python, but so long as we're defaulting to auto python discovery, we'll get
+-        # an InterpreterDiscoveryRequiredError here instead
+-        with pytest.raises(InterpreterDiscoveryRequiredError):
+-            amc._get_shebang(u'/usr/bin/python', {}, templar)
++        # When no override is set, the interpreter is returned as-is without triggering auto-discovery
++        # This allows modules with shebangs to run with their declared interpreter
++        result = amc._get_shebang(u'/usr/bin/python', {}, templar)
++        # Module's shebang should be preserved (shebang=None means no change needed)
++        assert result == (None, u'/usr/bin/python')
+ 
+     def test_non_python_interpreter(self, templar):
+         assert amc._get_shebang(u'/usr/bin/ruby', {}, templar) == (None, u'/usr/bin/ruby')

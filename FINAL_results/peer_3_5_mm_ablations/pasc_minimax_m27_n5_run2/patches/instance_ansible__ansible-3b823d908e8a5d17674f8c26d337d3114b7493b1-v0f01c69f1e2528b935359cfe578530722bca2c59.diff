@@ -1,0 +1,113 @@
+diff --git a/lib/ansible/parsing/dataloader.py b/lib/ansible/parsing/dataloader.py
+index db695ba8dd..deccb35dab 100644
+--- a/lib/ansible/parsing/dataloader.py
++++ b/lib/ansible/parsing/dataloader.py
+@@ -77,25 +77,47 @@ class DataLoader:
+         '''Backwards compat for now'''
+         return from_yaml(data, file_name, show_content, self._vault.secrets, json_only=json_only)
+ 
+-    def load_from_file(self, file_name: str, cache: bool = True, unsafe: bool = False, json_only: bool = False) -> t.Any:
+-        ''' Loads data from a file, which can contain either JSON or YAML.  '''
++    def load_from_file(self, file_name: str, cache: t.Union[bool, str] = True, unsafe: bool = False, json_only: bool = False) -> t.Any:
++        ''' Loads data from a file, which can contain either JSON or YAML.
++
++        :arg file_name: The name of the file to read.
++        :arg cache: Controls caching behavior. Possible values:
++            - True: Always cache the loaded file (default, backwards compatible)
++            - False: Never cache the loaded file (backwards compatible)
++            - 'none': Never cache the loaded file (like False)
++            - 'vaulted': Only cache the file if it is vaulted
++        :arg unsafe: If True, return the data without deep copying (not safe for modification)
++        :arg json_only: If True, only parse as JSON, not YAML
++        '''
+ 
+         file_name = self.path_dwim(file_name)
+         display.debug("Loading data from %s" % file_name)
+ 
++        # Determine if we should check/update the cache
++        check_cache = cache is True or cache == 'vaulted'
++        add_to_cache = cache is True
++
+         # if the file has already been read in and cached, we'll
+         # return those results to avoid more file/vault operations
+-        if cache and file_name in self._FILE_CACHE:
++        if check_cache and file_name in self._FILE_CACHE:
+             parsed_data = self._FILE_CACHE[file_name]
+         else:
+             # read the file contents and load the data structure from them
+-            (b_file_data, show_content) = self._get_file_contents(file_name)
++            file_contents_result = self._get_file_contents(file_name)
++            
++            # Handle backward compatibility: _get_file_contents may return 2 or 3 values
++            if len(file_contents_result) >= 3:
++                b_file_data, show_content, is_vaulted = file_contents_result[:3]
++            else:
++                b_file_data, show_content = file_contents_result
++                is_vaulted = False
+ 
+             file_data = to_text(b_file_data, errors='surrogate_or_strict')
+             parsed_data = self.load(data=file_data, file_name=file_name, show_content=show_content, json_only=json_only)
+ 
+-            # cache the file contents for next time
+-            self._FILE_CACHE[file_name] = parsed_data
++            # cache the file contents for next time (unless cache='none' or cache='vaulted' for non-vaulted files)
++            if add_to_cache or (cache == 'vaulted' and is_vaulted):
++                self._FILE_CACHE[file_name] = parsed_data
+ 
+         if unsafe:
+             return parsed_data
+@@ -124,20 +146,33 @@ class DataLoader:
+         path = self.path_dwim(path)
+         return is_executable(path)
+ 
+-    def _decrypt_if_vault_data(self, b_vault_data: bytes, b_file_name: bytes | None = None) -> tuple[bytes, bool]:
+-        '''Decrypt b_vault_data if encrypted and return b_data and the show_content flag'''
++    def _decrypt_if_vault_data(self, b_vault_data: bytes, b_file_name: bytes | None = None, include_vault_flag: bool = False) -> tuple[bytes, bool] | tuple[bytes, bool, bool]:
++        '''Decrypt b_vault_data if encrypted and return b_data and the show_content flag.
++
++        :arg b_vault_data: The byte string of data to potentially decrypt.
++        :arg b_file_name: The file name (for error messages).
++        :arg include_vault_flag: If True, include a third boolean indicating whether the file was vaulted.
++        :return: If include_vault_flag is False, returns (data, show_content).
++                 If include_vault_flag is True, returns (data, show_content, is_vaulted).
++        '''
+ 
+         if not is_encrypted(b_vault_data):
+             show_content = True
++            is_vaulted = False
++            if include_vault_flag:
++                return b_vault_data, show_content, is_vaulted
+             return b_vault_data, show_content
+ 
+         b_ciphertext, b_version, cipher_name, vault_id = parse_vaulttext_envelope(b_vault_data)
+         b_data = self._vault.decrypt(b_vault_data, filename=b_file_name)
+ 
+         show_content = False
++        is_vaulted = True
++        if include_vault_flag:
++            return b_data, show_content, is_vaulted
+         return b_data, show_content
+ 
+-    def _get_file_contents(self, file_name: str) -> tuple[bytes, bool]:
++    def _get_file_contents(self, file_name: str) -> tuple[bytes, bool, bool]:
+         '''
+         Reads the file contents from the given file name
+ 
+@@ -148,7 +183,7 @@ class DataLoader:
+             path, it will be expanded relative to the basedir
+         :raises AnsibleFileNotFound: if the file_name does not refer to a file
+         :raises AnsibleParserError: if we were unable to read the file
+-        :return: Returns a byte string of the file contents
++        :return: Returns a tuple of (byte string of the file contents, show_content flag, is_vaulted flag)
+         '''
+         if not file_name or not isinstance(file_name, (binary_type, text_type)):
+             raise AnsibleParserError("Invalid filename: '%s'" % to_native(file_name))
+@@ -162,7 +197,7 @@ class DataLoader:
+         try:
+             with open(b_file_name, 'rb') as f:
+                 data = f.read()
+-                return self._decrypt_if_vault_data(data, b_file_name)
++                return self._decrypt_if_vault_data(data, b_file_name, include_vault_flag=True)
+         except (IOError, OSError) as e:
+             raise AnsibleParserError("an error occurred while trying to read the file '%s': %s" % (file_name, to_native(e)), orig_exc=e)
+ 

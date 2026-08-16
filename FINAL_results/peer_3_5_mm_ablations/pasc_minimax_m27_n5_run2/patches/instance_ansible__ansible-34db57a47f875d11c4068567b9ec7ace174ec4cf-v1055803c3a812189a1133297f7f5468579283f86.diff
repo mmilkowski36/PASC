@@ -1,0 +1,163 @@
+diff --git a/lib/ansible/module_utils/facts/hardware/linux.py b/lib/ansible/module_utils/facts/hardware/linux.py
+index bc77201739..de4571a8c9 100644
+--- a/lib/ansible/module_utils/facts/hardware/linux.py
++++ b/lib/ansible/module_utils/facts/hardware/linux.py
+@@ -275,6 +275,23 @@ class LinuxHardware(Hardware):
+                 cpu_facts['processor_vcpus'] = (cpu_facts['processor_threads_per_core'] *
+                                                 cpu_facts['processor_count'] * cpu_facts['processor_cores'])
+ 
++        # Get the number of usable processors, starting with the processor_occurence value
++        cpu_facts['processor_nproc'] = processor_occurence
++
++        # Try to use CPU affinity mask first
++        try:
++            cpu_facts['processor_nproc'] = len(os.sched_getaffinity(0))
++        except (AttributeError, OSError):
++            # If sched_getaffinity is not available, try nproc binary
++            try:
++                nproc_path = self.module.get_bin_path('nproc')
++                if nproc_path:
++                    rc, out, err = self.module.run_command(nproc_path)
++                    if rc == 0:
++                        cpu_facts['processor_nproc'] = int(out.strip())
++            except Exception:
++                pass
++
+         return cpu_facts
+ 
+     def get_dmi_facts(self):
+diff --git a/test/units/module_utils/facts/hardware/linux_data.py b/test/units/module_utils/facts/hardware/linux_data.py
+index 05dc0e6513..e2acf1cd7d 100644
+--- a/test/units/module_utils/facts/hardware/linux_data.py
++++ b/test/units/module_utils/facts/hardware/linux_data.py
+@@ -372,6 +372,7 @@ CPU_INFO_TEST_SCENARIOS = [
+             'processor_cores': 1,
+             'processor_count': 1,
+             'processor_threads_per_core': 1,
++            'processor_nproc': 1,
+             'processor_vcpus': 1},
+     },
+     {
+@@ -387,6 +388,7 @@ CPU_INFO_TEST_SCENARIOS = [
+             'processor_cores': 1,
+             'processor_count': 4,
+             'processor_threads_per_core': 1,
++            'processor_nproc': 1,
+             'processor_vcpus': 4},
+     },
+     {
+@@ -402,6 +404,7 @@ CPU_INFO_TEST_SCENARIOS = [
+             'processor_cores': 1,
+             'processor_count': 4,
+             'processor_threads_per_core': 1,
++            'processor_nproc': 1,
+             'processor_vcpus': 4},
+     },
+     {
+@@ -417,6 +420,7 @@ CPU_INFO_TEST_SCENARIOS = [
+             'processor_cores': 2,
+             'processor_count': 2,
+             'processor_threads_per_core': 1,
++            'processor_nproc': 1,
+             'processor_vcpus': 4},
+     },
+     {
+@@ -436,6 +440,7 @@ CPU_INFO_TEST_SCENARIOS = [
+             'processor_cores': 4,
+             'processor_count': 1,
+             'processor_threads_per_core': 2,
++            'processor_nproc': 1,
+             'processor_vcpus': 8},
+     },
+     {
+@@ -446,6 +451,7 @@ CPU_INFO_TEST_SCENARIOS = [
+             'processor_cores': 1,
+             'processor_count': 4,
+             'processor_threads_per_core': 1,
++            'processor_nproc': 1,
+             'processor_vcpus': 4},
+     },
+     {
+@@ -465,6 +471,7 @@ CPU_INFO_TEST_SCENARIOS = [
+             'processor_cores': 1,
+             'processor_count': 8,
+             'processor_threads_per_core': 1,
++            'processor_nproc': 1,
+             'processor_vcpus': 8},
+     },
+     {
+@@ -478,6 +485,7 @@ CPU_INFO_TEST_SCENARIOS = [
+             'processor_cores': 1,
+             'processor_count': 2,
+             'processor_threads_per_core': 1,
++            'processor_nproc': 1,
+             'processor_vcpus': 2},
+     },
+     {
+@@ -497,7 +505,8 @@ CPU_INFO_TEST_SCENARIOS = [
+             'processor_cores': 1,
+             'processor_count': 8,
+             'processor_threads_per_core': 1,
+-            'processor_vcpus': 8
++            'processor_vcpus': 8,
++            'processor_nproc': 1,
+         },
+     },
+     {
+@@ -533,7 +542,8 @@ CPU_INFO_TEST_SCENARIOS = [
+             'processor_cores': 1,
+             'processor_count': 24,
+             'processor_threads_per_core': 1,
+-            'processor_vcpus': 24
++            'processor_vcpus': 24,
++            'processor_nproc': 1,
+         },
+     },
+     {
+@@ -546,7 +556,8 @@ CPU_INFO_TEST_SCENARIOS = [
+             'processor_cores': 1,
+             'processor_count': 24,
+             'processor_threads_per_core': 1,
+-            'processor_vcpus': 24
++            'processor_vcpus': 24,
++            'processor_nproc': 1,
+         },
+     },
+ ]
+diff --git a/test/units/module_utils/facts/hardware/test_linux_get_cpu_info.py b/test/units/module_utils/facts/hardware/test_linux_get_cpu_info.py
+index cda251e4ea..f386ac35b0 100644
+--- a/test/units/module_utils/facts/hardware/test_linux_get_cpu_info.py
++++ b/test/units/module_utils/facts/hardware/test_linux_get_cpu_info.py
+@@ -5,6 +5,8 @@
+ from __future__ import absolute_import, division, print_function
+ __metaclass__ = type
+ 
++import os
++
+ from ansible.module_utils.facts.hardware import linux
+ 
+ from . linux_data import CPU_INFO_TEST_SCENARIOS
+@@ -16,10 +18,14 @@ def test_get_cpu_info(mocker):
+ 
+     mocker.patch('os.path.exists', return_value=False)
+     mocker.patch('os.access', return_value=True)
++    mocker.patch('os.sched_getaffinity', return_value={0})
+     for test in CPU_INFO_TEST_SCENARIOS:
+         mocker.patch('ansible.module_utils.facts.hardware.linux.get_file_lines', side_effect=[[], test['cpuinfo']])
+         collected_facts = {'ansible_architecture': test['architecture']}
+-        assert test['expected_result'] == inst.get_cpu_facts(collected_facts=collected_facts)
++        result = inst.get_cpu_facts(collected_facts=collected_facts)
++        # Verify processor_nproc is present
++        assert 'processor_nproc' in result
++        assert test['expected_result'] == result
+ 
+ 
+ def test_get_cpu_info_missing_arch(mocker):
+@@ -29,6 +35,7 @@ def test_get_cpu_info_missing_arch(mocker):
+     # ARM and Power will report incorrect processor count if architecture is not available
+     mocker.patch('os.path.exists', return_value=False)
+     mocker.patch('os.access', return_value=True)
++    mocker.patch('os.sched_getaffinity', return_value={0})
+     for test in CPU_INFO_TEST_SCENARIOS:
+         mocker.patch('ansible.module_utils.facts.hardware.linux.get_file_lines', side_effect=[[], test['cpuinfo']])
+         test_result = inst.get_cpu_facts()

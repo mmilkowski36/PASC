@@ -1,0 +1,28 @@
+{
+  "config": "pasc_minimax_m27_local76_n2",
+  "model": "MiniMax-M2.7",
+  "set": "swe_bench_pro_local_76 (76)",
+  "n_agents": 2,
+  "instances": 76,
+  "trajectories": 152,
+  "steps": 9374,
+  "api_calls": 9547,
+  "input_tokens": 6939415,
+  "output_tokens": 2696639,
+  "cost_usd_total": 5.3178,
+  "cost_per_instance_usd": 0.07,
+  "tokens_per_instance": {
+    "input": 91308.1,
+    "output": 35482.1
+  },
+  "tokens_per_agent": {
+    "input": 45654.0,
+    "output": 17741.0
+  },
+  "pricing_per_token": {
+    "input": 3e-07,
+    "output": 1.2e-06
+  },
+  "pass": 43,
+  "cost_per_pass_usd": 0.1237
+}

@@ -1,0 +1,80 @@
+diff --git a/qutebrowser/utils/utils.py b/qutebrowser/utils/utils.py
+index 31ff5bf50..89342c0cb 100644
+--- a/qutebrowser/utils/utils.py
++++ b/qutebrowser/utils/utils.py
+@@ -773,3 +773,75 @@ def libgl_workaround() -> None:
+     libgl = ctypes.util.find_library("GL")
+     if libgl is not None:  # pragma: no branch
+         ctypes.CDLL(libgl, mode=ctypes.RTLD_GLOBAL)
++
++
++def parse_duration(duration: str) -> int:
++    """Parse a duration string and return it in milliseconds.
++    
++    Accepts:
++    - Plain integer strings interpreted as seconds
++    - Duration strings with unit suffixes: h (hours), m (minutes), s (seconds)
++    - Units can appear in any order
++    
++    Args:
++        duration: The duration string to parse
++        
++    Returns:
++        The duration in milliseconds, or -1 for invalid inputs
++        
++    Examples:
++        "59s" -> 59000
++        "60" -> 60000
++        "1m1s" -> 61000
++        "1h1m10s" -> 3661000
++    """
++    if not duration:
++        return -1
++    
++    # Check for negative values
++    if duration.startswith('-'):
++        return -1
++    
++    # Check for fractional values
++    if '.' in duration:
++        return -1
++    
++    # Try plain integer (seconds)
++    if duration.isdigit():
++        return int(duration) * 1000
++    
++    # Parse duration with units
++    total_ms = 0
++    seen_units = set()
++    
++    # Match patterns like: 1h, 1m, 1s, etc.
++    pattern = r'(\d+)([hms])'
++    matches = re.findall(pattern, duration)
++    
++    # Check for invalid patterns
++    if not matches:
++        return -1
++    
++    # Check that the entire string was consumed (no invalid characters)
++    reconstructed = ''.join(match[0] + match[1] for match in matches)
++    if reconstructed != duration:
++        return -1
++    
++    # Check for duplicate units
++    for match in matches:
++        unit = match[1]
++        if unit in seen_units:
++            return -1
++        seen_units.add(unit)
++    
++    # Calculate total milliseconds
++    for num, unit in matches:
++        value = int(num)
++        if unit == 'h':
++            total_ms += value * 3600 * 1000
++        elif unit == 'm':
++            total_ms += value * 60 * 1000
++        elif unit == 's':
++            total_ms += value * 1000
++    
++    return total_ms

@@ -1,0 +1,178 @@
+diff --git a/lib/ansible/module_utils/network/meraki/meraki.py b/lib/ansible/module_utils/network/meraki/meraki.py
+index eaed852503..4943724820 100644
+--- a/lib/ansible/module_utils/network/meraki/meraki.py
++++ b/lib/ansible/module_utils/network/meraki/meraki.py
+@@ -30,6 +30,7 @@
+ # USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ 
+ import os
++import time
+ import re
+ from ansible.module_utils.basic import AnsibleModule, json, env_fallback
+ from ansible.module_utils.common.dict_transformations import camel_dict_to_snake_dict
+@@ -38,6 +39,22 @@ from ansible.module_utils.six.moves.urllib.parse import urlencode
+ from ansible.module_utils._text import to_native, to_bytes, to_text
+ 
+ 
++
++class RateLimitException(Exception):
++    """Custom exception to signal a rate limit (HTTP 429) error and trigger retry logic."""
++    pass
++
++
++class InternalErrorException(Exception):
++    """Custom exception to signal HTTP 500 or 502 internal server errors and trigger retry logic."""
++    pass
++
++
++class HTTPError(Exception):
++    """Custom exception to signal general HTTP error status codes (>=400) not handled by other exceptions."""
++    pass
++
++
+ def meraki_argument_spec():
+     return dict(auth_key=dict(type='str', no_log=True, fallback=(env_fallback, ['MERAKI_KEY']), required=True),
+                 host=dict(type='str', default='api.meraki.com'),
+@@ -343,25 +360,45 @@ class MerakiModule(object):
+         if method is not None:
+             self.method = method
+         self.url = '{protocol}://{host}/api/v0/{path}'.format(path=self.path.lstrip('/'), **self.params)
+-        resp, info = fetch_url(self.module, self.url,
+-                               headers=self.headers,
+-                               data=payload,
+-                               method=self.method,
+-                               timeout=self.params['timeout'],
+-                               use_proxy=self.params['use_proxy'],
+-                               )
+-        self.response = info['msg']
+-        self.status = info['status']
+-
+-        if self.status >= 500:
+-            self.fail_json(msg='Request failed for {url}: {status} - {msg}'.format(**info))
+-        elif self.status >= 300:
+-            self.fail_json(msg='Request failed for {url}: {status} - {msg}'.format(**info),
+-                           body=json.loads(to_native(info['body'])))
+-        try:
+-            return json.loads(to_native(resp.read()))
+-        except Exception:
+-            pass
++
++        max_retries = 5  # Maximum number of retries for rate limiting and internal errors
++        retry_count = 0
++
++        while True:
++            resp, info = fetch_url(self.module, self.url,
++                                   headers=self.headers,
++                                   data=payload,
++                                   method=self.method,
++                                   timeout=self.params['timeout'],
++                                   use_proxy=self.params['use_proxy'],
++                                   )
++            self.response = info['msg']
++            self.status = info['status']
++
++            if self.status == 429:
++                # Rate limit hit - retry with exponential backoff
++                retry_count += 1
++                if retry_count >= max_retries:
++                    raise RateLimitException('Rate limit exceeded after {0} retries'.format(retry_count))
++                # Exponential backoff: 1s, 2s, 4s, 8s, 16s
++                time.sleep(2 ** (retry_count - 1))
++                continue
++            elif self.status == 500 or self.status == 502:
++                # Internal server error - retry with exponential backoff
++                retry_count += 1
++                if retry_count >= max_retries:
++                    raise InternalErrorException('Server error {0} persisted after {1} retries'.format(self.status, retry_count))
++                time.sleep(2 ** (retry_count - 1))
++                continue
++            elif self.status >= 400:
++                # Other HTTP errors (400-499 except 429, 500-502) - raise HTTPError
++                raise HTTPError('Request failed for {url}: {status} - {msg}'.format(**info))
++
++            # Success (2xx) or redirect (3xx) - return the response
++            try:
++                return json.loads(to_native(resp.read()))
++            except Exception:
++                pass
+ 
+     def exit_json(self, **kwargs):
+         """Custom written method to exit from module."""
+diff --git a/test/units/module_utils/network/meraki/test_meraki.py b/test/units/module_utils/network/meraki/test_meraki.py
+index acd7510b08..b5ec71c1e2 100644
+--- a/test/units/module_utils/network/meraki/test_meraki.py
++++ b/test/units/module_utils/network/meraki/test_meraki.py
+@@ -26,7 +26,7 @@ import pytest
+ 
+ from units.compat import unittest, mock
+ from ansible.module_utils.basic import AnsibleModule
+-from ansible.module_utils.network.meraki.meraki import MerakiModule, meraki_argument_spec
++from ansible.module_utils.network.meraki.meraki import MerakiModule, meraki_argument_spec, HTTPError, RateLimitException
+ from ansible.module_utils.six import PY2, PY3
+ from ansible.module_utils._text import to_native, to_bytes
+ from units.modules.utils import set_module_args
+@@ -67,20 +67,23 @@ def module():
+     return MerakiModule(module)
+ 
+ 
+-def mocked_fetch_url(*args, **kwargs):
++def mocked_fetch_url_404(*args, **kwargs):
+     print(args)
+-    if args[1] == 'https://api.meraki.com/api/v0/404':
+-        info = {'status': 404,
+-                'msg': '404 - Page is missing',
+-                'url': 'https://api.meraki.com/api/v0/404',
+-                }
+-        info['body'] = '404'
+-    elif args[1] == 'https://api.meraki.com/api/v0/429':
+-        info = {'status': 429,
+-                'msg': '429 - Rate limit hit',
+-                'url': 'https://api.meraki.com/api/v0/429',
+-                }
+-        info['body'] = '429'
++    info = {'status': 404,
++            'msg': '404 - Page is missing',
++            'url': 'https://api.meraki.com/api/v0/404',
++            }
++    info['body'] = '404'
++    return (None, info)
++
++
++def mocked_fetch_url_429(*args, **kwargs):
++    print(args)
++    info = {'status': 429,
++            'msg': '429 - Rate limit hit',
++            'url': 'https://api.meraki.com/api/v0/429',
++            }
++    info['body'] = '429'
+     return (None, info)
+ 
+ 
+@@ -89,18 +92,21 @@ def mocked_fail_json(*args, **kwargs):
+ 
+ 
+ def test_fetch_url_404(module, mocker):
++    """Test that HTTPError is raised for 404."""
+     url = '404'
+-    mocker.patch('ansible.module_utils.network.meraki.meraki.fetch_url', side_effect=mocked_fetch_url)
+-    mocker.patch('ansible.module_utils.network.meraki.meraki.MerakiModule.fail_json', side_effect=mocked_fail_json)
+-    data = module.request(url, method='GET')
++    mocker.patch('ansible.module_utils.network.meraki.meraki.fetch_url', side_effect=mocked_fetch_url_404)
++    with pytest.raises(HTTPError):
++        module.request(url, method='GET')
+     assert module.status == 404
+ 
+ 
+ def test_fetch_url_429(module, mocker):
++    """Test that RateLimitException is raised after retries for 429."""
+     url = '429'
+-    mocker.patch('ansible.module_utils.network.meraki.meraki.fetch_url', side_effect=mocked_fetch_url)
+-    mocker.patch('ansible.module_utils.network.meraki.meraki.MerakiModule.fail_json', side_effect=mocked_fail_json)
+-    data = module.request(url, method='GET')
++    mocker.patch('ansible.module_utils.network.meraki.meraki.fetch_url', side_effect=mocked_fetch_url_429)
++    mocker.patch('time.sleep', return_value=None)  # Speed up retries
++    with pytest.raises(RateLimitException):
++        module.request(url, method='GET')
+     assert module.status == 429
+ 
+ 

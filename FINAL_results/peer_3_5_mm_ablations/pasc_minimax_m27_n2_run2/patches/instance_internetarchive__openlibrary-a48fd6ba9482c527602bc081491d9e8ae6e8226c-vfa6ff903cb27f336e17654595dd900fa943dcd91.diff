@@ -1,0 +1,86 @@
+diff --git a/openlibrary/plugins/worksearch/code.py b/openlibrary/plugins/worksearch/code.py
+index f07078e6d..7dff80c42 100644
+--- a/openlibrary/plugins/worksearch/code.py
++++ b/openlibrary/plugins/worksearch/code.py
+@@ -5,7 +5,7 @@ import logging
+ import random
+ import re
+ import string
+-from typing import List, Tuple, Any, Union, Optional, Iterable, Dict
++from typing import List, Tuple, Any, Union, Optional, Iterable, Dict, Generator
+ from unicodedata import normalize
+ from json import JSONDecodeError
+ import requests
+@@ -227,6 +227,62 @@ def get_language_name(code):
+     return lang.name if lang else "'%s' unknown" % code
+ 
+ 
++def process_facet(
++    facet_field: str, facets: Iterable[tuple[str, int]]
++) -> Generator[tuple[str, str, int], None, None]:
++    """
++    Process raw Solr facet data for one field, handling boolean facets,
++    splitting author facets into ID and name, and translating language codes.
++    
++    :param facet_field: the name of the facet field
++    :param facets: a flat iterable of (value, count) pairs for that field
++    :return: yields triples of (key, display, count)
++    """
++    for value, count in facets:
++        if count == 0:
++            continue
++        
++        if facet_field == 'has_fulltext':  # boolean facets
++            display = 'yes' if value == 'true' else 'no'
++            yield (value, display, count)
++        elif facet_field == 'author_key':
++            # value format: "OL26783A Leo Tolstoy"
++            match = re_author_facet.match(value)
++            if match:
++                key, display = match.groups()
++                yield (key, display, count)
++        elif facet_field == 'language':
++            yield (value, get_language_name(value), count)
++        else:
++            yield (value, value, count)
++
++
++def process_facet_counts(
++    facet_counts_dict: dict[str, list]
++) -> Generator[tuple[str, list[tuple[str, str, int]]], None, None]:
++    """
++    Iterate over all facet fields from Solr's JSON response, rename
++    "author_facet" to "author_key", group the raw lists into pairs,
++    and delegate to process_facet for each field.
++    
++    :param facet_counts_dict: dictionary of [str, list] where each key is a 
++                              field name and each value is a flat list
++    :return: yields (field_name, list of (key, display, count) tuples)
++    """
++    for field_name, facet_list in facet_counts_dict.items():
++        # Rename author_facet to author_key
++        if field_name == 'author_facet':
++            field_name = 'author_key'
++        
++        # Group flat list into pairs (value, count)
++        pairs = list(zip(facet_list[0::2], facet_list[1::2]))
++        
++        # Convert count to int
++        pairs = [(v, int(c)) for v, c in pairs]
++        
++        yield (field_name, list(process_facet(field_name, pairs)))
++
++
+ def read_facets(root):
+     e_facet_counts = root.find("lst[@name='facet_counts']")
+     e_facet_fields = e_facet_counts.find("lst[@name='facet_fields']")
+@@ -541,8 +597,7 @@ def run_solr_query(
+     if sort:
+         params.append(('sort', sort))
+ 
+-    if 'wt' in param:
+-        params.append(('wt', param.get('wt')))
++    params.append(('wt', param.get('wt', 'json')))
+     url = f'{solr_select_url}?{urlencode(params)}'
+ 
+     response = execute_solr_query(solr_select_url, params)

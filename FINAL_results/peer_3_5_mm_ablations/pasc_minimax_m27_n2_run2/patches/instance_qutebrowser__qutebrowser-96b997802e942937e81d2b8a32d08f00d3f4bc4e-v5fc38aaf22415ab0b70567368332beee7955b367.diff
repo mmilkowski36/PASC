@@ -1,0 +1,77 @@
+diff --git a/qutebrowser/utils/utils.py b/qutebrowser/utils/utils.py
+index 31ff5bf50..3cb501fe0 100644
+--- a/qutebrowser/utils/utils.py
++++ b/qutebrowser/utils/utils.py
+@@ -261,6 +261,7 @@ def format_seconds(total_seconds: int) -> str:
+     return prefix + ':'.join(chunks)
+ 
+ 
++
+ def format_size(size: Optional[float], base: int = 1024, suffix: str = '') -> str:
+     """Format a byte size so it's human readable.
+ 
+@@ -773,3 +774,64 @@ def libgl_workaround() -> None:
+     libgl = ctypes.util.find_library("GL")
+     if libgl is not None:  # pragma: no branch
+         ctypes.CDLL(libgl, mode=ctypes.RTLD_GLOBAL)
++
++
++def parse_duration(duration: str) -> int:
++    """Parse a duration string and return the duration in milliseconds.
++    
++    Args:
++        duration: A duration string, either a plain integer (seconds) or
++                  a string with unit suffixes 'h', 'm', 's' (e.g., "1h30m").
++    
++    Returns:
++        The duration in milliseconds, or -1 for invalid inputs.
++    """
++    if not duration:
++        return -1
++    
++    # Check for negative values
++    if duration.startswith('-'):
++        return -1
++    
++    # Check for plain integer (seconds)
++    if duration.isdigit():
++        return int(duration) * 1000
++    
++    # Check for fractional values (contains decimal point)
++    if '.' in duration:
++        # Check if any number is fractional
++        if re.search(r'\d+\.\d+', duration):
++            return -1
++    
++    # Parse duration with units (h, m, s)
++    total_ms = 0
++    seen_units = set()
++    
++    # Match patterns like "1h", "30m", "10s"
++    pattern = r'(\d+)([hms])'
++    matches = re.findall(pattern, duration)
++    
++    # Check for invalid format - no matches found
++    if not matches:
++        return -1
++    
++    # Check for duplicate units and build result
++    for value, unit in matches:
++        if unit in seen_units:
++            return -1
++        seen_units.add(unit)
++        
++        if unit == 'h':
++            total_ms += int(value) * 3600 * 1000
++        elif unit == 'm':
++            total_ms += int(value) * 60 * 1000
++        elif unit == 's':
++            total_ms += int(value) * 1000
++    
++    # Check if the entire string was parsed (no unknown content)
++    # Remove all matched patterns from the duration string
++    remaining = re.sub(pattern, '', duration)
++    if remaining:  # There's remaining unparsed content
++        return -1
++    
++    return total_ms

@@ -1,0 +1,87 @@
+diff --git a/qutebrowser/misc/guiprocess.py b/qutebrowser/misc/guiprocess.py
+index f99be39fa..d23901bb5 100644
+--- a/qutebrowser/misc/guiprocess.py
++++ b/qutebrowser/misc/guiprocess.py
+@@ -173,6 +173,7 @@ class GUIProcess(QObject):
+ 
+         self.stdout: str = ""
+         self.stderr: str = ""
++        self._stdout_started = False
+ 
+         self._cleanup_timer = usertypes.Timer(self, 'process-cleanup')
+         self._cleanup_timer.setTimerType(Qt.VeryCoarseTimer)
+@@ -189,6 +190,7 @@ class GUIProcess(QObject):
+         self._proc.started.connect(self._on_started)
+         self._proc.started.connect(self.started)
+         self._proc.readyRead.connect(self._on_ready_read)  # type: ignore[attr-defined]
++        self._proc.readyReadStandardError.connect(self._on_ready_read_stderr)
+ 
+         if additional_env is not None:
+             procenv = QProcessEnvironment.systemEnvironment()
+@@ -211,11 +213,13 @@ class GUIProcess(QObject):
+         if not self._output_messages:
+             return
+ 
++        new_output = False
+         while True:
+             text = self._decode_data(self._proc.readLine())  # type: ignore[arg-type]
+             if not text:
+                 break
+ 
++            new_output = True
+             if '\r' in text and not utils.is_windows:
+                 # Crude handling of CR for e.g. progress output.
+                 # Discard everything before the last \r in the new input, then discard
+@@ -228,7 +232,9 @@ class GUIProcess(QObject):
+ 
+             self.stdout += text
+ 
+-        message.info(self._elide_output(self.stdout), replace=f"stdout-{self.pid}")
++        if new_output:
++            self._stdout_started = True
++            message.info(self._elide_output(self.stdout), replace=f"stdout-{self.pid}")
+ 
+     @pyqtSlot(QProcess.ProcessError)
+     def _on_error(self, error: QProcess.ProcessError) -> None:
+@@ -258,6 +264,32 @@ class GUIProcess(QObject):
+ 
+         message.error(msg)
+ 
++    @pyqtSlot()
++    def _on_ready_read_stderr(self) -> None:
++        """Handle stderr output in real-time."""
++        if not self._output_messages:
++            return
++
++        new_output = False
++        while True:
++            text = self._decode_data(self._proc.readLine())  # type: ignore[arg-type]
++            if not text:
++                break
++
++            new_output = True
++            if '\r' in text and not utils.is_windows:
++                # Crude handling of CR for e.g. progress output.
++                text = text.rsplit('\r', maxsplit=1)[-1]
++                if '\n' in self.stderr:
++                    self.stderr = self.stderr.rsplit('\n', maxsplit=1)[0] + '\n'
++                else:
++                    self.stderr = ''
++
++            self.stderr += text
++
++        if new_output:
++            message.error(self._elide_output(self.stderr), replace=f"stderr-live-{self.pid}")
++
+     def _elide_output(self, output: str) -> str:
+         """Shorten long output before showing it."""
+         output = output.strip()
+@@ -291,7 +323,7 @@ class GUIProcess(QObject):
+                 message.info(
+                     self._elide_output(self.stdout), replace=f"stdout-{self.pid}")
+             if self.stderr:
+-                message.error(self._elide_output(self.stderr))
++                message.error(self._elide_output(self.stderr), replace=f"stderr-final-{self.pid}")
+ 
+         if self.outcome.was_successful():
+             if self.verbose:

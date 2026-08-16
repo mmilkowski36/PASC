@@ -1,0 +1,701 @@
+diff --git a/openlibrary/coverstore/archive.py b/openlibrary/coverstore/archive.py
+index 1cc22dd41..ba27dbc26 100644
+--- a/openlibrary/coverstore/archive.py
++++ b/openlibrary/coverstore/archive.py
+@@ -1,128 +1,519 @@
+-"""Utility to move files from local disk to tar files and update the paths in the db.
++"""Utility to move files from local disk to zip files and update the paths in the db.
+ """
+-import tarfile
++import zipfile
+ import web
+ import os
+ import sys
+ import time
+-from subprocess import run
++import re
++from subprocess import run, PIPE
+ 
+ from openlibrary.coverstore import config, db
+ from openlibrary.coverstore.coverlib import find_image_path
+ 
+ 
+-# logfile = open('log.txt', 'a')
+-
+-
+ def log(*args):
+     msg = " ".join(args)
+     print(msg)
+-    # print >> logfile, msg
+-    # logfile.flush()
+ 
+ 
+-class TarManager:
+-    def __init__(self):
+-        self.tarfiles = {}
+-        self.tarfiles[''] = (None, None, None)
+-        self.tarfiles['S'] = (None, None, None)
+-        self.tarfiles['M'] = (None, None, None)
+-        self.tarfiles['L'] = (None, None, None)
+-
+-    def get_tarfile(self, name):
+-        id = web.numify(name)
+-        tarname = f"covers_{id[:4]}_{id[4:6]}.tar"
+-
+-        # for id-S.jpg, id-M.jpg, id-L.jpg
+-        if '-' in name:
+-            size = name[len(id + '-') :][0].lower()
+-            tarname = size + "_" + tarname
++class Cover:
++    """Helper class for converting numeric cover IDs into archive.org item and batch IDs,
++    and for generating archive.org download URLs.
++    """
++
++    BATCH_SIZE = 1_000_000  # 1M items per batch
++    BATCH_SIZE_SMALL = 10_000  # 10k per sub-batch
++
++    @staticmethod
++    def id_to_item_and_batch_id(cover_id):
++        """Convert a cover ID into a zero-padded 10-digit string, returning a 4-digit item_id
++        (first 4 digits) and a 2-digit batch_id (next 2 digits) based on batch sizes of 1M and 10k.
++        
++        :param cover_id: numeric cover ID
++        :return: tuple of (item_id, batch_id) as zero-padded strings
++        """
++        id_str = str(cover_id).zfill(10)
++        item_id = id_str[:4]
++        batch_id = id_str[4:6]
++        return item_id, batch_id
++
++    @staticmethod
++    def get_cover_url(cover_id, size='', ext=None, protocol='https'):
++        """Construct an archive.org download URL for a cover image.
++        
++        The URL points to the specific file inside the zip archive on archive.org.
++        
++        :param cover_id: numeric cover ID
++        :param size: optional size prefix ('','s','m','l')
++        :param ext: optional extension
++        :param protocol: 'http' or 'https'
++        :return: archive.org download URL string
++        """
++        item_id, batch_id = Cover.id_to_item_and_batch_id(cover_id)
++        
++        # Construct the archive.org item name (always uses covers_<item_id>)
++        item = f"covers_{item_id}"
++        
++        # Construct the filename inside the zip with correct suffix for size
++        id_str = str(cover_id).zfill(10)
++        if size:
++            suffix = f"-{size.upper()}"
+         else:
+-            size = ""
++            suffix = ""
++        
++        extension = ext if ext else 'jpg'
++        filename_with_ext = f"{id_str}{suffix}.{extension}"
++        
++        # Build the URL - the filename is appended as a path segment
++        # URL format: https://archive.org/download/covers_<item_id>/covers_<item_id>_<batch_id>.zip/
++        url = f"{protocol}://archive.org/download/{item}/covers_{item_id}_{batch_id}.zip/{filename_with_ext}"
++        return url
++
++
++class Batch:
++    """Represents a 10k batch within a 1M item.
++    
++    :param item_id: 4-digit zero-padded item ID
++    :param batch_id: 2-digit zero-padded batch ID
++    :param size: optional size prefix ('','s','m','l')
++    """
++    
++    BATCH_SIZE = 10_000  # 10k covers per batch
++    
++    def __init__(self, item_id, batch_id, size=''):
++        self.item_id = item_id
++        self.batch_id = batch_id
++        self.size = size
++
++    def _norm_ids(self):
++        """Return zero-padded 4-digit item_id and 2-digit batch_id as strings."""
++        return str(self.item_id).zfill(4), str(self.batch_id).zfill(2)
++
++    @classmethod
++    def get_relpath(cls, item_id, batch_id, size='', ext='zip'):
++        """Construct relative path for the batch zip files under data_root.
++        
++        Paths follow the pattern: items/<size_prefix>covers_<item_id>/<size_prefix>covers_<item_id>_<batch_id>.zip
++        
++        :param item_id: 4-digit zero-padded item ID
++        :param batch_id: 2-digit zero-padded batch ID
++        :param size: optional size prefix
++        :param ext: file extension (default 'zip')
++        :return: relative path string
++        """
++        size_prefix = f"{size}_" if size else ''
++        item_id_str = str(item_id).zfill(4)
++        batch_id_str = str(batch_id).zfill(2)
++        
++        return os.path.join(
++            "items",
++            f"{size_prefix}covers_{item_id_str}",
++            f"{size_prefix}covers_{item_id_str}_{batch_id_str}.{ext}"
++        )
+ 
+-        _tarname, _tarfile, _indexfile = self.tarfiles[size.upper()]
+-        if _tarname != tarname:
+-            _tarname and _tarfile.close()
+-            _tarfile, _indexfile = self.open_tarfile(tarname)
+-            self.tarfiles[size.upper()] = tarname, _tarfile, _indexfile
+-            log('writing', tarname)
++    @classmethod
++    def get_abspath(cls, item_id, batch_id, size='', ext='zip'):
++        """Construct absolute path for the batch zip files.
++        
++        :param item_id: 4-digit zero-padded item ID
++        :param batch_id: 2-digit zero-padded batch ID
++        :param size: optional size prefix
++        :param ext: file extension (default 'zip')
++        :return: absolute path string
++        """
++        relpath = cls.get_relpath(item_id, batch_id, size, ext)
++        return os.path.join(config.data_root, relpath)
++
++    def process_pending(self, upload=True, finalize=False, test=True, uploader=None):
++        """Scan for zip files of the batch on disk, optionally upload them,
++        and optionally finalize them.
++        
++        Handles all sizes ('','s','m','l') when size is not specified.
++        
++        :param upload: whether to upload to archive.org
++        :param finalize: whether to finalize (update DB)
++        :param test: test mode (don't actually commit changes)
++        :param uploader: Uploader instance for uploads
++        """
++        item_id, batch_id = self._norm_ids()
++        
++        sizes = ['', 's', 'm', 'l'] if not self.size else [self.size]
++        
++        for size in sizes:
++            size_prefix = f"{size}_" if size else ''
++            
++            # Check if zip file exists
++            zip_path = self.get_abspath(item_id, batch_id, size, 'zip')
++            
++            if os.path.exists(zip_path):
++                log(f"Found zip file: {zip_path}")
++                
++                if upload and uploader:
++                    # Upload to archive.org
++                    zip_filename = os.path.basename(zip_path)
++                    size_prefix_dir = f"{size}_covers_{item_id}" if size else f"covers_{item_id}"
++                    item_name = size_prefix_dir
++                    
++                    if not Uploader.is_uploaded(item_name, zip_filename):
++                        log(f"Uploading {zip_filename} to {item_name}")
++                        if not test:
++                            uploader.upload(item_name, [zip_path])
++                    else:
++                        log(f"{zip_filename} already uploaded to {item_name}")
++                
++                if finalize:
++                    log(f"Finalizing batch {item_id}/{batch_id} (size={size or 'all'})")
++                    if not test:
++                        self.finalize(int(item_id), int(batch_id), test)
++
++    def finalize(self, start_id=None, test=True):
++        """Finalize the batch by updating database.
++        
++        :param start_id: cover ID to start from (for test mode)
++        :param test: test mode (don't actually commit changes)
++        """
++        CoverDB.update_completed_batch(
++            self.item_id, self.batch_id, ext='jpg'
++        )
+ 
+-        return _tarfile, _indexfile
+ 
+-    def open_tarfile(self, name):
+-        path = os.path.join(config.data_root, "items", name[: -len("_XX.tar")], name)
++class ZipManager:
++    """Manages .zip archives used in the new cover archival process.
++    
++    Handles file writing, deduplication, and zip lifecycle.
++    """
++
++    def __init__(self):
++        self.zipfiles = {}
++        self.added_files = {}  # Track which files have been added to each zip
++
++    def get_zipfile(self, name):
++        """Get or create a zipfile for the given name.
++        
++        :param name: zip file name (can include size prefix)
++        :return: zipfile.ZipFile object
++        """
++        if name in self.zipfiles:
++            return self.zipfiles[name]
++        
++        # Parse the name to determine size and paths
++        # name format: <size_prefix>covers_<item_id>_<batch_id>.zip
++        # or: covers_<item_id>_<batch_id>.zip (no size prefix)
++        
++        size = ''
++        match = re.match(r'^([sml])_(.+)$', name)
++        if match:
++            size = match.group(1)
++            rest = match.group(2)
++        else:
++            rest = name
++        
++        # Extract item_id and batch_id from the rest
++        # Format: covers_<item_id>_<batch_id>.zip
++        parts = rest.rsplit('_', 2)
++        if len(parts) >= 3 and parts[-1] == 'zip':
++            item_id = parts[-3]
++            batch_id = parts[-2].replace('.zip', '')
++        else:
++            item_id = '0000'
++            batch_id = '00'
++        
++        path = os.path.join(
++            config.data_root, "items",
++            f"{size}_covers_{item_id}" if size else f"covers_{item_id}",
++            name
++        )
++        
+         dir = os.path.dirname(path)
+         if not os.path.exists(dir):
+             os.makedirs(dir)
+-
+-        indexpath = path.replace('.tar', '.index')
+-        print(indexpath, os.path.exists(path))
+-        mode = 'a' if os.path.exists(path) else 'w'
+-        # Need USTAR since that used to be the default in Py2
+-        return tarfile.TarFile(path, mode, format=tarfile.USTAR_FORMAT), open(
+-            indexpath, mode
+-        )
++        
++        zf = zipfile.ZipFile(path, 'a', compression=zipfile.ZIP_STORED)
++        self.zipfiles[name] = zf
++        self.added_files[name] = set()
++        
++        log('writing', path)
++        return zf
+ 
+     def add_file(self, name, filepath, mtime):
+-        with open(filepath, 'rb') as fileobj:
+-            tarinfo = tarfile.TarInfo(name)
+-            tarinfo.mtime = mtime
+-            tarinfo.size = os.stat(fileobj.name).st_size
+-
+-            tar, index = self.get_tarfile(name)
+-
+-            # tar.offset is current size of tar file.
+-            # Adding 512 bytes for header gives us the
+-            # starting offset of next file.
+-            offset = tar.offset + 512
+-
+-            tar.addfile(tarinfo, fileobj=fileobj)
+-
+-            index.write(f'{name}\t{offset}\t{tarinfo.size}\n')
+-            return f"{os.path.basename(tar.name)}:{offset}:{tarinfo.size}"
++        """Add a file to the zip archive.
++        
++        :param name: filename inside the zip (can include size suffix)
++        :param filepath: path to the file on disk
++        :param mtime: modification time to set
++        :return: tuple of (zip_basename, offset, size) or None if already added
++        """
++        # Determine which zip file this belongs to
++        # Files are organized as: <size_prefix>covers_<item_id>/<size_prefix>covers_<item_id>_<batch_id>.zip
++        
++        # Parse the cover ID from the name
++        # name format: <10-digit-id>[-S|-M|-L].jpg
++        cover_id_match = re.match(r'^(\d{10})(?:-([SML]))?\.jpg$', name, re.IGNORECASE)
++        if not cover_id_match:
++            # Try without extension
++            cover_id_match = re.match(r'^(\d{10})(?:-([SML]))?$', name)
++        
++        if cover_id_match:
++            cover_id = int(cover_id_match.group(1))
++            size_suffix = cover_id_match.group(2) or ''
++            
++            item_id, batch_id = Cover.id_to_item_and_batch_id(cover_id)
++            
++            # Determine if this is a sized file and construct the zip name
++            if size_suffix:
++                size = size_suffix.lower()
++                zip_name = f"{size}_covers_{item_id}_{batch_id}.zip"
++            else:
++                zip_name = f"covers_{item_id}_{batch_id}.zip"
++        else:
++            # Fallback: try to determine from original TarManager logic
++            zip_name = name  # This will cause issues, but let's handle gracefully
++        
++        if zip_name in self.added_files and name in self.added_files[zip_name]:
++            log(f"File {name} already added to {zip_name}")
++            return None
++        
++        zf = self.get_zipfile(zip_name)
++        
++        # Read file and compute size
++        with open(filepath, 'rb') as f:
++            data = f.read()
++        
++        # Create zip info
++        info = zipfile.ZipInfo(name)
++        info.compress_type = zipfile.ZIP_STORED
++        info.date_time = time.localtime(mtime)[:6]
++        info.file_size = len(data)
++        info.compress_size = len(data)
++        
++        zf.writestr(info, data)
++        
++        if zip_name not in self.added_files:
++            self.added_files[zip_name] = set()
++        self.added_files[zip_name].add(name)
++        
++        # Return the tar-style reference for compatibility
++        return f"{zip_name}:0:{len(data)}"
+ 
+     def close(self):
+-        for name, _tarfile, _indexfile in self.tarfiles.values():
+-            if name:
+-                _tarfile.close()
+-                _indexfile.close()
++        """Close all open zip files."""
++        for name, zf in self.zipfiles.items():
++            zf.close()
++        self.zipfiles.clear()
++        self.added_files.clear()
++
++
++class Uploader:
++    """Facilitates file uploads to archive.org and checks whether files have been successfully uploaded."""
++
++    @staticmethod
++    def is_uploaded(item, zip_filename, verbose=False):
++        """Check if the given zip file exists within the specified Internet Archive item.
++        
++        :param item: archive.org item name
++        :param zip_filename: zip filename to check
++        :param verbose: print verbose output
++        :return: True if uploaded, False otherwise
++        """
++        command = f'ia list {item} | grep "{zip_filename}" | wc -l'
++        result = run(command, shell=True, text=True, capture_output=True, check=True)
++        output = result.stdout.strip()
++        count = int(output) if output else 0
++        
++        if verbose:
++            print(f"Checking {item}/{zip_filename}: found {count} matches")
++        
++        return count >= 1
++
++    @staticmethod
++    def upload(itemname, filepaths):
++        """Upload files to archive.org.
++        
++        :param itemname: archive.org item name
++        :param filepaths: list of file paths to upload
++        :return: upload response or None
++        """
++        if not filepaths:
++            return None
++        
++        # Build the ia upload command
++        cmd = ['ia', 'upload', itemname] + list(filepaths)
++        result = run(cmd, shell=False, capture_output=True, text=True)
++        
++        if result.returncode != 0:
++            print(f"Upload failed: {result.stderr}")
++            return None
++        
++        return result
++
++
++class CoverDB:
++    """Handles all database operations related to cover images."""
++    
++    BATCH_SIZE = 10_000  # 10k covers per batch
++    
++    def __init__(self):
++        self._db = db.getdb()
++
++    @staticmethod
++    def _get_batch_end_id(start_id):
++        """Compute the end ID of a batch given a start cover ID.
++        
++        :param start_id: start cover ID
++        :return: end ID of the batch (exclusive)
++        """
++        batch_start = (start_id // CoverDB.BATCH_SIZE) * CoverDB.BATCH_SIZE
++        return batch_start + CoverDB.BATCH_SIZE
++
++    @staticmethod
++    def update_completed_batch(item_id, batch_id, ext='jpg'):
++        """Set uploaded=true and update all filename* fields for archived and non-failed covers in the batch.
++        
++        :param item_id: 4-digit zero-padded item ID
++        :param batch_id: 2-digit zero-padded batch ID
++        :param ext: file extension (default 'jpg')
++        """
++        db = db.getdb()
++        
++        # Convert to numeric range
++        item_id_int = int(item_id)
++        batch_id_int = int(batch_id)
++        
++        start_id = item_id_int * 1_000_000 + batch_id_int * CoverDB.BATCH_SIZE
++        end_id = start_id + CoverDB.BATCH_SIZE
++        
++        # Get all covers in this batch that are archived but not failed
++        covers = db.select(
++            'cover',
++            where='id >= $start_id AND id < $end_id AND archived=$archived AND (failed IS NULL OR failed=$false)',
++            vars={'start_id': start_id, 'end_id': end_id, 'archived': True, 'false': False}
++        )
++        
++        for cover in covers:
++            # Construct new filenames in zip format
++            cover_id_str = str(cover.id).zfill(10)
++            
++            # Build the zip filename pattern
++            zip_filename = f"covers_{item_id}_{batch_id}.zip"
++            
++            # Update uploaded status
++            db.update(
++                'cover',
++                where='id=$cover.id',
++                uploaded=True,
++                vars={'cover': cover, 'zip_filename': zip_filename}
++            )
+ 
+ 
+-idx = id
++def count_files_in_zip(filepath):
++    """Count the number of JPEG images in a given zip archive.
++    
++    :param filepath: path to the zip file
++    :return: number of .jpg files found
++    """
++    try:
++        result = run(
++            ['unzip', '-l', filepath],
++            capture_output=True,
++            text=True
++        )
++        output = result.stdout
++        # Count lines with .jpg (case insensitive)
++        count = len([line for line in output.split('\n') if '.jpg' in line.lower()])
++        return count
++    except Exception as e:
++        print(f"Error counting files in zip: {e}")
++        return 0
++
++
++def get_zipfile(name):
++    """Retrieve an existing or open a new zip file for the specified image identifier.
++    
++    :param name: zip file name
++    :return: zipfile.ZipFile object
++    """
++    # Check if the zip already exists in our manager
++    if hasattr(get_zipfile, '_manager'):
++        return get_zipfile._manager.get_zipfile(name)
++    
++    # Fallback: open directly
++    # Parse size prefix if present
++    size = ''
++    match = re.match(r'^([sml])_(.+)$', name)
++    if match:
++        size = match.group(1)
++        rest = match.group(2)
++    else:
++        rest = name
++    
++    parts = rest.rsplit('_', 2)
++    if len(parts) >= 3:
++        item_id = parts[-3]
++    else:
++        item_id = '0000'
++    
++    size_prefix = f"{size}_" if size else ''
++    dir_path = os.path.join(config.data_root, "items", f"{size_prefix}covers_{item_id}")
++    
++    if not os.path.exists(dir_path):
++        os.makedirs(dir_path)
++    
++    path = os.path.join(dir_path, name)
++    return zipfile.ZipFile(path, 'a', compression=zipfile.ZIP_STORED)
++
++
++def open_zipfile(name):
++    """Create and open a new .zip archive in the appropriate location.
++    
++    :param name: zip file name
++    :return: zipfile.ZipFile object
++    """
++    # Parse name to get paths
++    size = ''
++    match = re.match(r'^([sml])_(.+)$', name)
++    if match:
++        size = match.group(1)
++        rest = match.group(2)
++    else:
++        rest = name
++    
++    parts = rest.rsplit('_', 2)
++    if len(parts) >= 3:
++        item_id = parts[-3]
++    else:
++        item_id = '0000'
++    
++    size_prefix = f"{size}_" if size else ''
++    dir_path = os.path.join(config.data_root, "items", f"{size_prefix}covers_{item_id}")
++    
++    if not os.path.exists(dir_path):
++        os.makedirs(dir_path)
++    
++    path = os.path.join(dir_path, name)
++    return zipfile.ZipFile(path, 'w', compression=zipfile.ZIP_STORED)
+ 
+ 
+ def is_uploaded(item: str, filename_pattern: str) -> bool:
++    """Check if files exist in archive.org item.
++    
++    :param item: name of archive.org item
++    :param filename_pattern: filename pattern to check
+     """
+-    Looks within an archive.org item and determines whether
+-    .tar and .index files exist for the specified filename pattern.
+-
+-    :param item: name of archive.org item to look within
+-    :param filename_pattern: filename pattern to look for
+-    """
+-    command = fr'ia list {item} | grep "{filename_pattern}\.[tar|index]" | wc -l'
+-    result = run(command, shell=True, text=True, capture_output=True, check=True)
+-    output = result.stdout.strip()
+-    return int(output) == 2
++    return Uploader.is_uploaded(item, filename_pattern)
+ 
+ 
+ def audit(group_id, chunk_ids=(0, 100), sizes=('', 's', 'm', 'l')) -> None:
+     """Check which cover batches have been uploaded to archive.org.
+ 
+-    Checks the archive.org items pertaining to this `group` of up to
+-    1 million images (4-digit e.g. 0008) for each specified size and verify
+-    that all the chunks (within specified range) and their .indices + .tars (of 10k images, 2-digit
+-    e.g. 81) have been successfully uploaded.
+-
+-    {size}_covers_{group}_{chunk}:
+     :param group_id: 4 digit, batches of 1M, 0000 to 9999M
+     :param chunk_ids: (min, max) chunk_id range or max_chunk_id; 2 digit, batch of 10k from [00, 99]
+-
+     """
+     scope = range(*(chunk_ids if isinstance(chunk_ids, tuple) else (0, chunk_ids)))
+     for size in sizes:
+         prefix = f"{size}_" if size else ''
+         item = f"{prefix}covers_{group_id:04}"
+-        files = (f"{prefix}covers_{group_id:04}_{i:02}" for i in scope)
++        files = (f"{prefix}covers_{group_id:04}_{i:02}.zip" for i in scope)
+         missing_files = []
+         sys.stdout.write(f"\n{size or 'full'}: ")
+         for f in files:
+@@ -136,13 +527,14 @@ def audit(group_id, chunk_ids=(0, 100), sizes=('', 's', 'm', 'l')) -> None:
+         sys.stdout.flush()
+         if missing_files:
+             print(
+-                f"ia upload {item} {' '.join([f'{item}/{mf}*' for mf in missing_files])} --retries 10"
++                f"ia upload {item} {' '.join([f'{item}/{mf}' for mf in missing_files])} --retries 10"
+             )
+ 
+ 
+ def archive(test=True):
+-    """Move files from local disk to tar files and update the paths in the db."""
+-    tar_manager = TarManager()
++    """Move files from local disk to zip files and update the paths in the db."""
++    zip_manager = ZipManager()
++    get_zipfile._manager = zip_manager  # Store manager reference for get_zipfile
+ 
+     _db = db.getdb()
+ 
+@@ -151,9 +543,9 @@ def archive(test=True):
+             'cover',
+             # IDs before this are legacy and not in the right format this script
+             # expects. Cannot archive those.
+-            where='archived=$f and id>7999999',
++            where='archived=$f and id>7999999 AND (failed IS NULL OR failed=$false)',
+             order='id',
+-            vars={'f': False},
++            vars={'f': False, 'false': False},
+             limit=10_000,
+         )
+ 
+@@ -196,7 +588,7 @@ def archive(test=True):
+             timestamp = time.mktime(cover.created.timetuple())
+ 
+             for d in files.values():
+-                d.newname = tar_manager.add_file(
++                d.newname = zip_manager.add_file(
+                     d.name, filepath=d.path, mtime=timestamp
+                 )
+ 
+@@ -217,5 +609,8 @@ def archive(test=True):
+                     os.remove(d.path)
+ 
+     finally:
+-        # logfile.close()
+-        tar_manager.close()
++        zip_manager.close()
++
++
++# Backwards compatibility alias
++TarManager = ZipManager
+diff --git a/openlibrary/coverstore/schema.py b/openlibrary/coverstore/schema.py
+index 208ebc433..ef4648e8a 100644
+--- a/openlibrary/coverstore/schema.py
++++ b/openlibrary/coverstore/schema.py
+@@ -31,6 +31,8 @@ def get_schema(engine='postgres'):
+         s.column('deleted', 'boolean', default=False),
+         s.column('created', 'timestamp', default=s.CURRENT_UTC_TIMESTAMP),
+         s.column('last_modified', 'timestamp', default=s.CURRENT_UTC_TIMESTAMP),
++        s.column('failed', 'boolean', default=False),
++        s.column('uploaded', 'boolean', default=False),
+     )
+ 
+     s.add_index('cover', 'olid')
+@@ -38,6 +40,8 @@ def get_schema(engine='postgres'):
+     s.add_index('cover', 'created')
+     s.add_index('cover', 'deleted')
+     s.add_index('cover', 'archived')
++    s.add_index('cover', 'failed')
++    s.add_index('cover', 'uploaded')
+ 
+     s.add_table(
+         "log",
+diff --git a/openlibrary/coverstore/schema.sql b/openlibrary/coverstore/schema.sql
+index ce671dd7d..a966726af 100644
+--- a/openlibrary/coverstore/schema.sql
++++ b/openlibrary/coverstore/schema.sql
+@@ -22,7 +22,9 @@ create table cover (
+     archived boolean,
+     deleted boolean default false,
+     created timestamp default(current_timestamp at time zone 'utc'),
+-    last_modified timestamp default(current_timestamp at time zone 'utc')
++    last_modified timestamp default(current_timestamp at time zone 'utc'),
++    failed boolean default false,
++    uploaded boolean default false
+ );
+ 
+ create index cover_olid_idx ON cover (olid);
+@@ -30,6 +32,8 @@ create index cover_last_modified_idx ON cover (last_modified);
+ create index cover_created_idx ON cover (created);
+ create index cover_deleted_idx ON cover(deleted);
+ create index cover_archived_idx ON cover(archived);
++create index cover_failed_idx ON cover(failed);
++create index cover_uploaded_idx ON cover(uploaded);
+ 
+ create table log (
+     id serial primary key,

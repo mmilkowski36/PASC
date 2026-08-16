@@ -1,0 +1,607 @@
+diff --git a/openlibrary/coverstore/archive.py b/openlibrary/coverstore/archive.py
+index 1cc22dd41..beca831df 100644
+--- a/openlibrary/coverstore/archive.py
++++ b/openlibrary/coverstore/archive.py
+@@ -1,27 +1,456 @@
+-"""Utility to move files from local disk to tar files and update the paths in the db.
++"""Utility to move files from local disk to zip files and update the paths in the db.
+ """
+-import tarfile
++import zipfile
+ import web
+ import os
+ import sys
+ import time
+-from subprocess import run
++from subprocess import run, PIPE
+ 
+ from openlibrary.coverstore import config, db
+ from openlibrary.coverstore.coverlib import find_image_path
+ 
+-
+-# logfile = open('log.txt', 'a')
++# Batch size is 10k (10000)
++BATCH_SIZE = 10_000
++# Item size is 1M (1000000)
++ITEM_SIZE = 1_000_000
+ 
+ 
+ def log(*args):
+     msg = " ".join(args)
+     print(msg)
+-    # print >> logfile, msg
+-    # logfile.flush()
++
++
++def count_files_in_zip(filepath):
++    """Count the number of .jpg files inside a zip archive.
++    
++    :param filepath: Path to the zip file
++    :return: Number of .jpg files found
++    """
++    command = fr'unzip -l "{filepath}" | grep "\.jpg" | wc -l'
++    result = run(command, shell=True, text=True, capture_output=True)
++    output = result.stdout.strip()
++    return int(output) if output else 0
++
++
++def get_zipfile(name, size=''):
++    """Get an existing or open a new zip file for writing.
++    
++    :param name: 4-digit item_id (e.g., '0008')
++    :param size: Optional size prefix ('s', 'm', 'l', or '' for default)
++    :return: zipfile.ZipFile object
++    """
++    prefix = f"{size}_" if size else ''
++    zipname = f"{prefix}covers_{name}_{{batch_id:02}}.zip"
++    return zipname
++
++
++def open_zipfile(name, size=''):
++    """Create and open a new zip archive in the appropriate location.
++    
++    :param name: 4-digit item_id (e.g., '0008')
++    :param size: Optional size prefix ('s', 'm', 'l', or '' for default)
++    :return: zipfile.ZipFile object ready to be written to
++    """
++    prefix = f"{size}_" if size else ''
++    dir = os.path.join(config.data_root, "items", f"{prefix}covers_{name}")
++    if not os.path.exists(dir):
++        os.makedirs(dir)
++    path = os.path.join(dir, f"{prefix}covers_{name}_00.zip")
++    return zipfile.ZipFile(path, 'w')
++
++
++class Cover:
++    """Represents a cover image object with methods for archive URL computation and file management."""
++    
++    def __init__(self, data):
++        """Initialize Cover with a dictionary of cover attributes.
++        
++        :param data: Dictionary containing cover attributes (id, filename, etc.)
++        """
++        self.data = data
++    
++    @staticmethod
++    def id_to_item_and_batch_id(cover_id):
++        """Convert a cover ID into a zero-padded 10-digit string, returning
++        a 4-digit item_id (first 4 digits) and a 2-digit batch_id (next 2 digits).
++        
++        Batch sizes: 1M items, 10k batches
++        
++        :param cover_id: Numeric cover ID
++        :return: Tuple of (item_id, batch_id) as strings
++        """
++        # Convert to zero-padded 10-digit string
++        padded_id = f"{cover_id:010d}"
++        # First 4 digits = item_id (1M range)
++        item_id = padded_id[:4]
++        # Next 2 digits = batch_id (10k range)
++        batch_id = padded_id[4:6]
++        return item_id, batch_id
++    
++    @staticmethod
++    def get_cover_url(cover_id, size='', ext='jpg', protocol='https'):
++        """Construct archive.org download URLs for cover images.
++        
++        :param cover_id: Numeric cover ID
++        :param size: Optional size prefix ('','s','m','l')
++        :param ext: Optional extension (default 'jpg')
++        :param protocol: Optional protocol ('http' or 'https')
++        :return: archive.org download URL string with filename at the end
++        """
++        item_id, batch_id = Cover.id_to_item_and_batch_id(cover_id)
++        
++        # Construct the URL
++        base_url = f"{protocol}://archive.org/download"
++        id_str = f"{cover_id:010d}"
++        
++        # Size suffix for filename inside zip (-S, -M, -L)
++        size_suffix = f"-{size.upper()}" if size else ""
++        filename = f"{id_str}{size_suffix}.{ext}"
++        
++        # Format: https://archive.org/download/covers_XXXX_YY/covers_XXXX_YY.zip/filename
++        return f"{base_url}/covers_{item_id}_{batch_id}/covers_{item_id}_{batch_id}.zip/{filename}"
++
++
++class Batch:
++    """Represents a 10k batch within a 1M item."""
++    
++    def __init__(self, item_id, batch_id, size=''):
++        """Initialize Batch.
++        
++        :param item_id: 4-digit item ID
++        :param batch_id: 2-digit batch ID
++        :param size: Optional size prefix ('','s','m','l')
++        """
++        self.item_id = item_id
++        self.batch_id = batch_id
++        self.size = size or ''
++    
++    def _norm_ids(self):
++        """Return zero-padded 4-digit item_id and 2-digit batch_id as strings.
++        
++        :return: Tuple of (item_id, batch_id) as zero-padded strings
++        """
++        norm_item_id = f"{int(self.item_id):04d}"
++        norm_batch_id = f"{int(self.batch_id):02d}"
++        return norm_item_id, norm_batch_id
++    
++    @classmethod
++    def get_relpath(cls, item_id, batch_id, size='', ext='zip'):
++        """Construct the relative path for batch zip files.
++        
++        Pattern: items/<size_prefix>covers_<item_id>/<size_prefix>covers_<item_id>_<batch_id>.zip
++        
++        :param item_id: 4-digit item ID
++        :param batch_id: 2-digit batch ID
++        :param size: Optional size prefix ('','s','m','l')
++        :param ext: File extension (default 'zip')
++        :return: Relative path string
++        """
++        prefix = f"{size}_" if size else ''
++        return os.path.join(
++            "items",
++            f"{prefix}covers_{item_id}",
++            f"{prefix}covers_{item_id}_{batch_id}.{ext}"
++        )
++    
++    @classmethod
++    def get_abspath(cls, item_id, batch_id, size='', ext='zip'):
++        """Construct the absolute path for batch zip files.
++        
++        :param item_id: 4-digit item ID
++        :param batch_id: 2-digit batch ID
++        :param size: Optional size prefix ('','s','m','l')
++        :param ext: File extension (default 'zip')
++        :return: Absolute path string
++        """
++        relpath = cls.get_relpath(item_id, batch_id, size, ext)
++        return os.path.join(config.data_root, relpath)
++    
++    def process_pending(self, upload=False, finalize=False, test=True, uploader=None):
++        """Scan for zip files of the batch on disk, optionally upload them,
++        and optionally finalize them.
++        
++        Handles all sizes ('','s','m','l') when size is not specified.
++        
++        :param upload: If True, upload zip files using the Uploader
++        :param finalize: If True, finalize the batch after upload
++        :param test: If True, don't actually modify database or delete files
++        :param uploader: Optional Uploader instance for upload operations
++        """
++        item_id, batch_id = self._norm_ids()
++        
++        # Determine which sizes to process
++        if self.size:
++            sizes = [self.size]
++        else:
++            sizes = ['', 's', 'm', 'l']
++        
++        for size in sizes:
++            relpath = self.get_relpath(item_id, batch_id, size)
++            abspath = os.path.join(config.data_root, relpath)
++            
++            # Check if zip file exists
++            if os.path.exists(abspath):
++                print(f"Found zip file: {abspath}")
++                
++                # Count files in zip
++                file_count = count_files_in_zip(abspath)
++                print(f"  Contains {file_count} files")
++                
++                if upload and uploader:
++                    # Upload to archive.org
++                    prefix = f"{size}_" if size else ''
++                    item_name = f"{prefix}covers_{item_id}"
++                    filename = f"{prefix}covers_{item_id}_{batch_id}.zip"
++                    
++                    if Uploader.is_uploaded(item_name, filename):
++                        print(f"  Already uploaded: {filename}")
++                    else:
++                        print(f"  Uploading: {filename}")
++                        if not test:
++                            uploader.upload(item_name, [abspath])
++                
++                if finalize and not test:
++                    # Finalize batch - update database
++                    start_id = int(item_id) * ITEM_SIZE + int(batch_id) * BATCH_SIZE
++                    self.finalize(start_id, test=False)
++    
++    def finalize(self, start_id, test=True):
++        """Finalize batch processing after confirming upload success.
++        
++        :param start_id: Starting cover ID of the batch
++        :param test: If True, don't actually modify database
++        """
++        item_id, batch_id = self._norm_ids()
++        end_id = CoverDB._get_batch_end_id(start_id)
++        
++        print(f"Finalizing batch: {item_id}_{batch_id}, covers {start_id}-{end_id}")
++        
++        if not test:
++            CoverDB.update_completed_batch(item_id, batch_id)
++
++
++class ZipManager:
++    """Manages .zip archives for the new cover archival process."""
++    
++    def __init__(self):
++        """Initialize ZipManager with internal zip registry."""
++        self.zipfiles = {}
++        self.zipfiles[''] = (None, None)  # (filename, ZipFile object)
++        self.zipfiles['s'] = (None, None)
++        self.zipfiles['m'] = (None, None)
++        self.zipfiles['l'] = (None, None)
++        self.tracked_files = {}
++        for size_key in self.zipfiles:
++            self.tracked_files[size_key] = set()
++    
++    def get_zipfile_for_name(self, name):
++        """Get or create a zip file for the given name.
++        
++        :param name: Filename being added (e.g., '0000000001-S.jpg')
++        :return: Tuple of (ZipFile object, size_key)
++        """
++        # Determine size from filename
++        size_key = ''
++        original_name = name
++        
++        # Extract cover ID and size suffix from filename
++        if name.endswith('.jpg'):
++            name = name[:-4]  # Remove extension
++        
++        # Check for size suffix
++        if name.endswith('-S'):
++            size_key = 's'
++            name = name[:-2]
++        elif name.endswith('-M'):
++            size_key = 'm'
++            name = name[:-2]
++        elif name.endswith('-L'):
++            size_key = 'l'
++            name = name[:-2]
++        
++        # Now 'name' is just the numeric cover ID (padded or not)
++        try:
++            cover_id = int(name)
++            item_id, batch_id = Cover.id_to_item_and_batch_id(cover_id)
++        except ValueError:
++            # Try to handle non-numeric names
++            return self.zipfiles[''][1], ''
++        
++        prefix = f"{size_key}_" if size_key else ''
++        zipname = f"{prefix}covers_{item_id}_{batch_id}.zip"
++        
++        _zipname, _zipfile = self.zipfiles[size_key]
++        if _zipname != zipname:
++            if _zipname:
++                _zipfile.close()
++            _zipfile = self._open_zipfile(item_id, batch_id, size_key)
++            self.zipfiles[size_key] = zipname, _zipfile
++            self.tracked_files[size_key] = set()
++            log('writing', zipname)
++        
++        return _zipfile, size_key
++    
++    def _open_zipfile(self, item_id, batch_id, size=''):
++        """Open a new zip file in the appropriate location.
++        
++        :param item_id: 4-digit item ID
++        :param batch_id: 2-digit batch ID
++        :param size: Size prefix ('','s','m','l')
++        :return: zipfile.ZipFile object
++        """
++        prefix = f"{size}_" if size else ''
++        dir = os.path.join(config.data_root, "items", f"{prefix}covers_{item_id}")
++        if not os.path.exists(dir):
++            os.makedirs(dir)
++        path = os.path.join(dir, f"{prefix}covers_{item_id}_{batch_id}.zip")
++        return zipfile.ZipFile(path, 'w')
++    
++    def add_file(self, name, filepath, mtime=None):
++        """Add a file to the appropriate zip archive.
++        
++        :param name: Name to store in zip (with optional size suffix)
++        :param filepath: Path to the file to add
++        :param mtime: Modification time (optional, for future use)
++        :return: Path stored in zip
++        """
++        zipfile, size_key = self.get_zipfile_for_name(name)
++        
++        # Track which files have been added to prevent duplicates
++        if name in self.tracked_files.get(size_key, set()):
++            print(f"File already added to this zip: {name}")
++            return name
++        
++        if size_key not in self.tracked_files:
++            self.tracked_files[size_key] = set()
++        self.tracked_files[size_key].add(name)
++        
++        # Add file to zip with the given name (preserving size suffix)
++        zipfile.write(filepath, arcname=name)
++        
++        return name
++    
++    def close(self):
++        """Close all open zip files."""
++        for size_key, (zipname, zipfile) in self.zipfiles.items():
++            if zipname:
++                zipfile.close()
++
++
++class Uploader:
++    """Facilitates file uploads to archive.org and checks upload status."""
++    
++    @staticmethod
++    def is_uploaded(item, zip_filename, verbose=False):
++        """Check whether the given zip file exists within the specified
++        Internet Archive item.
++        
++        :param item: Name of archive.org item
++        :param zip_filename: Name of the zip file to check
++        :param verbose: If True, print additional info
++        :return: True if file exists, False otherwise
++        """
++        command = fr'ia list "{item}" | grep "{zip_filename}" | wc -l'
++        result = run(command, shell=True, text=True, capture_output=True, check=True)
++        output = result.stdout.strip()
++        count = int(output) if output else 0
++        
++        if verbose:
++            print(f"Checking {item}/{zip_filename}: {count} matches")
++        
++        return count > 0
++    
++    @staticmethod
++    def upload(item, filepaths):
++        """Upload files to archive.org item.
++        
++        :param item: Name of archive.org item
++        :param filepaths: List of file paths to upload
++        :return: Upload response object or None
++        """
++        if not filepaths:
++            return None
++        
++        # Build ia upload command
++        cmd = ['ia', 'upload', item] + filepaths
++        result = run(cmd, shell=False, capture_output=True, text=True)
++        
++        if result.returncode != 0:
++            print(f"Upload failed: {result.stderr}")
++            return None
++        
++        return result
++
++
++class CoverDB:
++    """Handles all database operations related to cover images."""
++    
++    def __init__(self):
++        """Initialize CoverDB with internal DB reference."""
++        self._db = db.getdb()
++    
++    @staticmethod
++    def _get_batch_end_id(start_id):
++        """Compute the end ID of a batch given a start cover ID.
++        
++        Uses 10k batch sizes.
++        
++        :param start_id: Starting cover ID of the batch
++        :return: End ID (inclusive) of the batch
++        """
++        return start_id + BATCH_SIZE - 1
++    
++    @staticmethod
++    def update_completed_batch(item_id, batch_id, ext='jpg'):
++        """Update database to mark batch as completed.
++        
++        Sets uploaded=true and updates all filename* fields for archived
++        and non-failed covers in the batch.
++        
++        :param item_id: 4-digit item ID
++        :param batch_id: 2-digit batch ID
++        :param ext: File extension (default 'jpg')
++        """
++        _db = db.getdb()
++        
++        # Calculate start and end cover IDs
++        start_id = int(item_id) * ITEM_SIZE + int(batch_id) * BATCH_SIZE
++        end_id = CoverDB._get_batch_end_id(start_id)
++        
++        # Query for archived covers in this batch that are not failed
++        covers = _db.select(
++            'cover',
++            where='id >= $start_id AND id <= $end_id AND archived=$archived AND failed=$failed',
++            vars={'start_id': start_id, 'end_id': end_id, 'archived': True, 'failed': False}
++        )
++        
++        # Build the archive.org URL prefix
++        item_name = f"covers_{item_id}_{batch_id}"
++        
++        for cover in covers:
++            # Build new filename paths pointing to archive.org
++            cover_id_padded = f"{cover.id:010d}"
++            new_filename = f"{item_name}/{cover_id_padded}.{ext}"
++            new_filename_s = f"{item_name}/{cover_id_padded}-S.{ext}"
++            new_filename_m = f"{item_name}/{cover_id_padded}-M.{ext}"
++            new_filename_l = f"{item_name}/{cover_id_padded}-L.{ext}"
++            
++            _db.update(
++                'cover',
++                where="id=$cover.id",
++                uploaded=True,
++                filename=new_filename,
++                filename_s=new_filename_s,
++                filename_m=new_filename_m,
++                filename_l=new_filename_l,
++                vars=locals(),
++            )
+ 
+ 
+ class TarManager:
++    """Legacy tar manager - kept for reference."""
++    
+     def __init__(self):
+         self.tarfiles = {}
+         self.tarfiles[''] = (None, None, None)
+@@ -58,10 +487,8 @@ class TarManager:
+         indexpath = path.replace('.tar', '.index')
+         print(indexpath, os.path.exists(path))
+         mode = 'a' if os.path.exists(path) else 'w'
+-        # Need USTAR since that used to be the default in Py2
+-        return tarfile.TarFile(path, mode, format=tarfile.USTAR_FORMAT), open(
+-            indexpath, mode
+-        )
++        import tarfile
++        return tarfile.TarFile(path, mode), open(indexpath, mode)
+ 
+     def add_file(self, name, filepath, mtime):
+         with open(filepath, 'rb') as fileobj:
+@@ -88,36 +515,18 @@ class TarManager:
+                 _indexfile.close()
+ 
+ 
+-idx = id
+-
+-
+ def is_uploaded(item: str, filename_pattern: str) -> bool:
+-    """
+-    Looks within an archive.org item and determines whether
+-    .tar and .index files exist for the specified filename pattern.
+-
+-    :param item: name of archive.org item to look within
++    """Check if a file has been uploaded to archive.org.
++    
++    :param item: name of archive.org item
+     :param filename_pattern: filename pattern to look for
++    :return: True if uploaded
+     """
+-    command = fr'ia list {item} | grep "{filename_pattern}\.[tar|index]" | wc -l'
+-    result = run(command, shell=True, text=True, capture_output=True, check=True)
+-    output = result.stdout.strip()
+-    return int(output) == 2
++    return Uploader.is_uploaded(item, filename_pattern)
+ 
+ 
+ def audit(group_id, chunk_ids=(0, 100), sizes=('', 's', 'm', 'l')) -> None:
+-    """Check which cover batches have been uploaded to archive.org.
+-
+-    Checks the archive.org items pertaining to this `group` of up to
+-    1 million images (4-digit e.g. 0008) for each specified size and verify
+-    that all the chunks (within specified range) and their .indices + .tars (of 10k images, 2-digit
+-    e.g. 81) have been successfully uploaded.
+-
+-    {size}_covers_{group}_{chunk}:
+-    :param group_id: 4 digit, batches of 1M, 0000 to 9999M
+-    :param chunk_ids: (min, max) chunk_id range or max_chunk_id; 2 digit, batch of 10k from [00, 99]
+-
+-    """
++    """Check which cover batches have been uploaded to archive.org."""
+     scope = range(*(chunk_ids if isinstance(chunk_ids, tuple) else (0, chunk_ids)))
+     for size in sizes:
+         prefix = f"{size}_" if size else ''
+@@ -140,9 +549,13 @@ def audit(group_id, chunk_ids=(0, 100), sizes=('', 's', 'm', 'l')) -> None:
+             )
+ 
+ 
+-def archive(test=True):
+-    """Move files from local disk to tar files and update the paths in the db."""
+-    tar_manager = TarManager()
++def archive(test=True, use_zip=True):
++    """Move files from local disk to zip files (or tar for legacy) and update the paths in the db."""
++    if use_zip:
++        manager = ZipManager()
++    else:
++        import tarfile
++        manager = TarManager()
+ 
+     _db = db.getdb()
+ 
+@@ -190,13 +603,12 @@ def archive(test=True):
+ 
+             if isinstance(cover.created, str):
+                 from infogami.infobase import utils
+-
+                 cover.created = utils.parse_datetime(cover.created)
+ 
+             timestamp = time.mktime(cover.created.timetuple())
+ 
+             for d in files.values():
+-                d.newname = tar_manager.add_file(
++                d.newname = manager.add_file(
+                     d.name, filepath=d.path, mtime=timestamp
+                 )
+ 
+@@ -217,5 +629,4 @@ def archive(test=True):
+                     os.remove(d.path)
+ 
+     finally:
+-        # logfile.close()
+-        tar_manager.close()
++        manager.close()
+diff --git a/openlibrary/coverstore/schema.py b/openlibrary/coverstore/schema.py
+index 208ebc433..fb5ba60a7 100644
+--- a/openlibrary/coverstore/schema.py
++++ b/openlibrary/coverstore/schema.py
+@@ -29,6 +29,8 @@ def get_schema(engine='postgres'):
+         s.column('height', 'integer'),
+         s.column('archived', 'boolean'),
+         s.column('deleted', 'boolean', default=False),
++        s.column('failed', 'boolean', default=False),
++        s.column('uploaded', 'boolean', default=False),
+         s.column('created', 'timestamp', default=s.CURRENT_UTC_TIMESTAMP),
+         s.column('last_modified', 'timestamp', default=s.CURRENT_UTC_TIMESTAMP),
+     )
+@@ -38,6 +40,8 @@ def get_schema(engine='postgres'):
+     s.add_index('cover', 'created')
+     s.add_index('cover', 'deleted')
+     s.add_index('cover', 'archived')
++    s.add_index('cover', 'failed')
++    s.add_index('cover', 'uploaded')
+ 
+     s.add_table(
+         "log",
+diff --git a/openlibrary/coverstore/schema.sql b/openlibrary/coverstore/schema.sql
+index ce671dd7d..d54b0dc4d 100644
+--- a/openlibrary/coverstore/schema.sql
++++ b/openlibrary/coverstore/schema.sql
+@@ -21,6 +21,8 @@ create table cover (
+     height int,
+     archived boolean,
+     deleted boolean default false,
++    failed boolean default false,
++    uploaded boolean default false,
+     created timestamp default(current_timestamp at time zone 'utc'),
+     last_modified timestamp default(current_timestamp at time zone 'utc')
+ );
+@@ -30,6 +32,8 @@ create index cover_last_modified_idx ON cover (last_modified);
+ create index cover_created_idx ON cover (created);
+ create index cover_deleted_idx ON cover(deleted);
+ create index cover_archived_idx ON cover(archived);
++create index cover_failed_idx ON cover(failed);
++create index cover_uploaded_idx ON cover(uploaded);
+ 
+ create table log (
+     id serial primary key,

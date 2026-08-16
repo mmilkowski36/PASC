@@ -1,0 +1,33 @@
+diff --git a/lib/ansible/module_utils/facts/hardware/linux.py b/lib/ansible/module_utils/facts/hardware/linux.py
+index bc77201739..4cfd8521e7 100644
+--- a/lib/ansible/module_utils/facts/hardware/linux.py
++++ b/lib/ansible/module_utils/facts/hardware/linux.py
+@@ -275,6 +275,28 @@ class LinuxHardware(Hardware):
+                 cpu_facts['processor_vcpus'] = (cpu_facts['processor_threads_per_core'] *
+                                                 cpu_facts['processor_count'] * cpu_facts['processor_cores'])
+ 
++        # ansible_processor_nproc: Number of usable CPUs
++        # Start with processor_occurence as default
++        cpu_facts['processor_nproc'] = processor_occurence
++
++        # Try to get usable CPU count from CPU affinity mask
++        try:
++            cpu_facts['processor_nproc'] = len(os.sched_getaffinity(0))
++        except (AttributeError, OSError):
++            # os.sched_getaffinity is not available or failed
++            pass
++
++        # Try to use nproc binary as fallback
++        if cpu_facts['processor_nproc'] == processor_occurence:
++            nproc_path = self.module.get_bin_path('nproc')
++            if nproc_path:
++                rc, out, err = self.module.run_command(nproc_path)
++                if rc == 0:
++                    try:
++                        cpu_facts['processor_nproc'] = int(out.strip())
++                    except ValueError:
++                        pass
++
+         return cpu_facts
+ 
+     def get_dmi_facts(self):

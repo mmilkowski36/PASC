@@ -1,0 +1,48 @@
+{
+  "config": "pasc_minimax_m27_run2",
+  "model": "MiniMax-M2.7-highspeed",
+  "set": "swe_bench_pro_python (266) \u2014 PASC shared-tree 2-agent rerun, MM-2.7 temp=0 (combined from 3 sub-runs)",
+  "instances": 266,
+  "trajectories": 532,
+  "api_calls": 34816,
+  "input_tokens": 45192241,
+  "output_tokens": 10896175,
+  "cost_usd_total": 26.6331,
+  "cost_per_instance_usd": 0.1001,
+  "tokens_per_instance": {
+    "input": 169895.6,
+    "output": 40963.1
+  },
+  "pricing_per_token": {
+    "input": 3e-07,
+    "output": 1.2e-06
+  },
+  "pass": 147,
+  "cost_per_pass_usd": 0.1812,
+  "parts": {
+    "n50_shared_fixed": {
+      "instances": 50,
+      "pass": 29,
+      "input_tokens": 8602747,
+      "output_tokens": 1950209,
+      "api_calls": 6533,
+      "cost_usd": 4.9211
+    },
+    "n50_shared_fixed_remaining201": {
+      "instances": 201,
+      "pass": 109,
+      "input_tokens": 34247952,
+      "output_tokens": 8351593,
+      "api_calls": 26373,
+      "cost_usd": 20.2963
+    },
+    "n50_shared_fixed_l3_regression_instances": {
+      "instances": 16,
+      "pass": 10,
+      "input_tokens": 2446779,
+      "output_tokens": 619680,
+      "api_calls": 1985,
+      "cost_usd": 1.4776
+    }
+  }
+}

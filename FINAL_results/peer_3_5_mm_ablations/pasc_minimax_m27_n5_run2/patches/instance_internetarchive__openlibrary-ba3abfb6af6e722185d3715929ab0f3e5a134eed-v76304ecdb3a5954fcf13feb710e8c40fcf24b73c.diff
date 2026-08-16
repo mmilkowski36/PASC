@@ -1,0 +1,131 @@
+diff --git a/openlibrary/catalog/add_book/__init__.py b/openlibrary/catalog/add_book/__init__.py
+index b3fa94583..fa0a18e1a 100644
+--- a/openlibrary/catalog/add_book/__init__.py
++++ b/openlibrary/catalog/add_book/__init__.py
+@@ -763,18 +763,22 @@ def validate_publication_year(publication_year: int, override: bool = False) ->
+     """
+     Validate the publication year and raise an error if:
+         - the book is published prior to 1500 AND override = False; or
+-        - the book is published in a future year.
++        - the book is published in a future year AND override = False.
+     """
+     if publication_year_too_old(publication_year) and not override:
+         raise PublicationYearTooOld(publication_year)
+-    elif published_in_future_year(publication_year):
++    elif published_in_future_year(publication_year) and not override:
+         raise PublishedInFutureYear(publication_year)
+ 
+ 
+-def validate_record(rec: dict) -> None:
++def validate_record(rec: dict, override_validation: bool = False) -> None:
+     """
+     Check the record for various issues.
+     Each check raises and error or returns None.
++
++    :param dict rec: Edition record to validate
++    :param bool override_validation: If True, skip certain validation checks
++        (publication year too old/future, independently published, missing ISBN)
+     """
+     required_fields = [
+         'title',
+@@ -785,12 +789,12 @@ def validate_record(rec: dict) -> None:
+             raise RequiredField(field)
+ 
+     if publication_year := get_publication_year(rec.get('publish_date')):
+-        validate_publication_year(publication_year)
++        validate_publication_year(publication_year, override=override_validation)
+ 
+-    if is_independently_published(rec.get('publishers', [])):
++    if not override_validation and is_independently_published(rec.get('publishers', [])):
+         raise IndependentlyPublished
+ 
+-    if needs_isbn_and_lacks_one(rec):
++    if not override_validation and needs_isbn_and_lacks_one(rec):
+         raise SourceNeedsISBN
+ 
+ 
+@@ -925,7 +929,7 @@ def update_work_with_rec_data(
+     return need_work_save
+ 
+ 
+-def load(rec, account_key=None):
++def load(rec, account_key=None, override_validation=False):
+     """Given a record, tries to add/match that edition in the system.
+ 
+     Record is a dictionary containing all the metadata of the edition.
+@@ -935,10 +939,12 @@ def load(rec, account_key=None):
+         * source_records: list
+ 
+     :param dict rec: Edition record to add
++    :param account_key: Account key for the user performing the import
++    :param bool override_validation: If True, skip certain validation checks
+     :rtype: dict
+     :return: a dict to be converted into a JSON HTTP response, same as load_data()
+     """
+-    validate_record(rec)
++    validate_record(rec, override_validation=override_validation)
+     normalize_import_record(rec)
+ 
+     # Resolve an edition if possible, or create and return one if not.
+diff --git a/openlibrary/catalog/utils/__init__.py b/openlibrary/catalog/utils/__init__.py
+index 1b3d3fa10..3259014a9 100644
+--- a/openlibrary/catalog/utils/__init__.py
++++ b/openlibrary/catalog/utils/__init__.py
+@@ -397,3 +397,19 @@ def needs_isbn_and_lacks_one(rec: dict) -> bool:
+         return any(rec.get('isbn_10', []) or rec.get('isbn_13', []))
+ 
+     return needs_isbn(rec) and not has_isbn(rec)
++
++
++def is_promise_item(rec: dict) -> bool:
++    """
++    Determines whether a book record is a "promise item" by checking if any
++    of its source_records are prefixed with "promise:".
++
++    :param dict rec: A dictionary representing a book record. It may contain
++                     a key `source_records` which is expected to be a list of strings.
++    :return: True if any of the source_records entries start with "promise:"
++             (case-insensitive), False otherwise.
++    """
++    return any(
++        record.lower().startswith("promise:")
++        for record in rec.get('source_records', [])
++    )
+diff --git a/openlibrary/plugins/importapi/code.py b/openlibrary/plugins/importapi/code.py
+index 7d875309e..51142551d 100644
+--- a/openlibrary/plugins/importapi/code.py
++++ b/openlibrary/plugins/importapi/code.py
+@@ -128,6 +128,11 @@ class importapi:
+         if not can_write():
+             raise web.HTTPError('403 Forbidden')
+ 
++        # Extract override-validation query parameter
++        override_validation = False
++        if web.input(override_validation='false').override_validation.lower() == 'true':
++            override_validation = True
++
+         data = web.data()
+ 
+         try:
+@@ -151,7 +156,7 @@ class importapi:
+             return self.error('unknown-error', 'Failed to parse import data')
+ 
+         try:
+-            reply = add_book.load(edition)
++            reply = add_book.load(edition, override_validation=override_validation)
+             # TODO: If any records have been created, return a 201, otherwise 200
+             return json.dumps(reply)
+         except add_book.RequiredField as e:
+diff --git a/package-lock.json b/package-lock.json
+index 2759d17b2..8d758f518 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -47,7 +47,7 @@
+         "jquery": "3.6.0",
+         "jquery-colorbox": "1.6.4",
+         "jquery-ui": "1.13.2",
+-        "jquery-ui-touch-punch": "^0.2.3",
++        "jquery-ui-touch-punch": "0.2.3",
+         "jquery-validation": "1.19.3",
+         "less": "4.1.3",
+         "less-loader": "7.3.0",

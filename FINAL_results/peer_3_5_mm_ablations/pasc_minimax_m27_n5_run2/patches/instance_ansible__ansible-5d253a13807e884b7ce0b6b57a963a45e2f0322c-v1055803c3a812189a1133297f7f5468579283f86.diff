@@ -1,0 +1,266 @@
+diff --git a/lib/ansible/plugins/lookup/password.py b/lib/ansible/plugins/lookup/password.py
+index 855c4b1b9b..2183484eb9 100644
+--- a/lib/ansible/plugins/lookup/password.py
++++ b/lib/ansible/plugins/lookup/password.py
+@@ -68,7 +68,7 @@ DOCUMENTATION = """
+       - A great alternative to the password lookup plugin,
+         if you don't need to generate random passwords on a per-host basis,
+         would be to use Vault in playbooks.
+-        Read the documentation there and consider using it first,
++        Read the documentation there and consider it first,
+         it will be more desirable for most applications.
+       - If the file already exists, no data will be written to it.
+         If the file has contents, those contents will be read in as the password.
+@@ -181,11 +181,17 @@ def _parse_parameters(term, kwargs=None):
+ 
+     params['chars'] = params.get('chars', kwargs.get('chars', None))
+     if params['chars']:
+-        tmp_chars = []
+-        if u',,' in params['chars']:
+-            tmp_chars.append(u',')
+-        tmp_chars.extend(c for c in params['chars'].replace(u',,', u',').split(u',') if c)
+-        params['chars'] = tmp_chars
++        # Handle both string and list formats for chars
++        if isinstance(params['chars'], list):
++            # Already a list, use as-is
++            pass
++        else:
++            # It's a string, parse it
++            tmp_chars = []
++            if u',,' in params['chars']:
++                tmp_chars.append(u',')
++            tmp_chars.extend(c for c in params['chars'].replace(u',,', u',').split(u',') if c)
++            params['chars'] = tmp_chars
+     else:
+         # Default chars for password
+         params['chars'] = [u'ascii_letters', u'digits', u".,:-_"]
+@@ -336,11 +342,97 @@ def _release_lock(lockfile):
+ 
+ 
+ class LookupModule(LookupBase):
+-    def run(self, terms, variables, **kwargs):
++
++    def _parse_parameters(self, term):
++        """Instance method for parsing parameters with plugin options as defaults.
++
++        See https://github.com/ansible/ansible-modules-core/issues/1968#issuecomment-136842156
++        and the first_found lookup For how we want to fix this later
++        """
++        first_split = term.split(' ', 1)
++        if len(first_split) <= 1:
++            # Only a single argument given, therefore it's a path
++            relpath = term
++            params = dict()
++        else:
++            relpath = first_split[0]
++            params = parse_kv(first_split[1])
++            if '_raw_params' in params:
++                # Spaces in the path?
++                full_relpath = u' '.join((relpath, params['_raw_params']))
++                del params['_raw_params']
++
++                # Check that we parsed the params correctly
++                # Reconstruct the full term string starting from relpath
++                if not term.startswith(full_relpath):
++                    # Likely, the user had a non parameter following a parameter.
++                    # Reject this as a user typo
++                    raise AnsibleError('Unrecognized value after key=value parameters given to password lookup')
++                relpath = full_relpath
++            # No _raw_params means we already found the complete path when
++            # we split it initially
++
++        # Check for invalid parameters.  Probably a user typo
++        invalid_params = frozenset(params.keys()).difference(VALID_PARAMS)
++        if invalid_params:
++            raise AnsibleError('Unrecognized parameter(s) given to password lookup: %s' % ', '.join(invalid_params))
++
++        # Set defaults - values from term take precedence, plugin options act as defaults
++        # Wrap get_option calls in try/except to handle cases where plugin isn't fully initialized
++        try:
++            length_opt = self.get_option('length')
++            params['length'] = int(params.get('length', length_opt if length_opt is not None else DEFAULT_LENGTH))
++        except (TypeError, AttributeError):
++            # get_option not available (e.g., during testing without proper setup)
++            params['length'] = int(params.get('length', DEFAULT_LENGTH))
++
++        try:
++            params['encrypt'] = params.get('encrypt', self.get_option('encrypt'))
++        except (TypeError, AttributeError):
++            params['encrypt'] = params.get('encrypt', None)
++
++        try:
++            params['ident'] = params.get('ident', self.get_option('ident'))
++        except (TypeError, AttributeError):
++            params['ident'] = params.get('ident', None)
++
++        try:
++            params['seed'] = params.get('seed', self.get_option('seed'))
++        except (TypeError, AttributeError):
++            params['seed'] = params.get('seed', None)
++
++        try:
++            params['chars'] = params.get('chars', self.get_option('chars'))
++        except (TypeError, AttributeError):
++            params['chars'] = params.get('chars', None)
++
++        if params['chars']:
++            # Handle both string and list formats for chars
++            if isinstance(params['chars'], list):
++                # Already a list, use as-is
++                pass
++            else:
++                # It's a string, parse it
++                tmp_chars = []
++                if u',,' in params['chars']:
++                    tmp_chars.append(u',')
++                tmp_chars.extend(c for c in params['chars'].replace(u',,', u',').split(u',') if c)
++                params['chars'] = tmp_chars
++        else:
++            # Default chars for password
++            params['chars'] = [u'ascii_letters', u'digits', u".,:-_"]
++
++        return relpath, params
++
++    def run(self, terms, variables=None, **kwargs):
+         ret = []
+ 
++        # Only call set_options if properly initialized (not in tests that directly instantiate)
++        if hasattr(self, "_load_name") and self._load_name:
++            self.set_options(var_options=variables, direct=kwargs)
++
+         for term in terms:
+-            relpath, params = _parse_parameters(term, kwargs)
++            relpath, params = self._parse_parameters(term)
+             path = self._loader.path_dwim(relpath)
+             b_path = to_bytes(path, errors='surrogate_or_strict')
+             chars = _gen_candidate_chars(params['chars'])
+diff --git a/test_kwargs_vs_term.py b/test_kwargs_vs_term.py
+new file mode 100644
+index 0000000000..b0c799e6f0
+--- /dev/null
++++ b/test_kwargs_vs_term.py
+@@ -0,0 +1,33 @@
++#!/usr/bin/env python
++"""Test to understand the difference between term params and kwargs"""
++
++import sys
++sys.path.insert(0, '/app/lib')
++
++from ansible.plugins.lookup import password as password_plugin
++
++# Test: What happens when parameters are passed via kwargs vs in the term?
++print("Current _parse_parameters function signature:")
++import inspect
++sig = inspect.signature(password_plugin._parse_parameters)
++print(f"  _parse_parameters{sig}")
++
++# Let's trace through what happens
++# In run(), it's called as: relpath, params = _parse_parameters(term, kwargs)
++# where kwargs is passed from run(self, terms, variables, **kwargs)
++
++# The issue might be that the plugin options are not being set up correctly
++# So when someone does: lookup('password', '/path', seed='myvalue')
++# The 'seed' kwarg is passed but the plugin doesn't know about it
++
++# The new pattern should be:
++# 1. run() calls self.set_options(var_options=variables, direct=kwargs)
++# 2. run() calls self._parse_parameters(term) 
++# 3. _parse_parameters() uses self.get_option() to get defaults
++
++print("\nFor comparison, here's how other lookups work:")
++from ansible.plugins.lookup.url import LookupModule as URLLookup
++import inspect
++sig = inspect.signature(URLLookup.run)
++print(f"  URL LookupModule.run{sig}")
++
+diff --git a/test_seed_issue.py b/test_seed_issue.py
+new file mode 100644
+index 0000000000..599e2b9883
+--- /dev/null
++++ b/test_seed_issue.py
+@@ -0,0 +1,47 @@
++#!/usr/bin/env python
++"""Test to verify seed parameter is properly used in password lookup"""
++
++import sys
++sys.path.insert(0, '/app/lib')
++
++from ansible.plugins.lookup import password as password_plugin
++
++# Test 1: Check if _parse_parameters correctly handles seed in key=value format
++print("Test 1: Parsing term with seed parameter")
++term = '/dev/null seed=myseed'
++try:
++    relpath, params = password_plugin._parse_parameters(term)
++    print(f"  relpath: {relpath}")
++    print(f"  params: {params}")
++    if params.get('seed') == 'myseed':
++        print("  PASS: seed parameter correctly parsed")
++    else:
++        print(f"  FAIL: seed parameter not correctly parsed. Got: {params.get('seed')}")
++except Exception as e:
++    print(f"  ERROR: {e}")
++
++# Test 2: Check deterministic behavior with seed
++print("\nTest 2: Checking deterministic behavior with seed")
++# Two calls with same seed should produce same result
++import random
++random.seed(123)  # Reset seed
++result1 = password_plugin.random_password(length=16, chars=None, seed='testseed')
++random.seed(123)  # Reset seed
++result2 = password_plugin.random_password(length=16, chars=None, seed='testseed')
++
++if result1 == result2:
++    print(f"  PASS: Same seed produces same result: {result1}")
++else:
++    print(f"  FAIL: Different results: '{result1}' vs '{result2}'")
++
++# Test 3: Test with chars parameter
++print("\nTest 3: Parsing chars parameter")
++term = '/dev/null chars=ascii_letters'
++relpath, params = password_plugin._parse_parameters(term)
++print(f"  chars: {params.get('chars')}")
++if 'ascii_letters' in params.get('chars', []):
++    print("  PASS: chars parameter correctly parsed")
++else:
++    print("  FAIL: chars parameter not correctly parsed")
++
++print("\nDone")
+diff --git a/test_seed_issue2.py b/test_seed_issue2.py
+new file mode 100644
+index 0000000000..573cde34a8
+--- /dev/null
++++ b/test_seed_issue2.py
+@@ -0,0 +1,32 @@
++#!/usr/bin/env python
++"""Test to verify seed parameter is properly used in password lookup"""
++
++import sys
++sys.path.insert(0, '/app/lib')
++
++from ansible.plugins.lookup import password as password_plugin
++
++# Test 1: Check if _parse_parameters correctly handles seed in key=value format
++print("Test 1: Parsing term with seed parameter")
++term = '/dev/null seed=myseed'
++relpath, params = password_plugin._parse_parameters(term)
++print(f"  relpath: {relpath}")
++print(f"  params: {params}")
++
++# Test 2: Generate password using _gen_candidate_chars
++print("\nTest 2: Generating password with chars")
++chars = password_plugin._gen_candidate_chars(params['chars'])
++print(f"  chars: {chars}")
++result1 = password_plugin.random_password(length=16, chars=chars, seed='testseed')
++print(f"  result1: {result1}")
++
++# Reset and generate again with same seed
++result2 = password_plugin.random_password(length=16, chars=chars, seed='testseed')
++print(f"  result2: {result2}")
++
++if result1 == result2:
++    print("  PASS: Deterministic with same seed")
++else:
++    print("  FAIL: Not deterministic")
++
++print("\nDone")

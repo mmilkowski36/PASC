@@ -1,0 +1,79 @@
+{
+  "config": "federated_minimax_m27",
+  "model": "MiniMax-M2.7-highspeed",
+  "set": "swe_bench_pro_python (266) \u2014 federated 2-agent (per-agent private trees), MM-2.7 temp=0",
+  "instances": 266,
+  "trajectories": 532,
+  "api_calls": 23008,
+  "input_tokens": 28780464,
+  "output_tokens": 7640818,
+  "cost_usd_total": 17.8031,
+  "cost_per_instance_usd": 0.0669,
+  "tokens_per_instance": {
+    "input": 108197.2,
+    "output": 28724.9
+  },
+  "pricing_per_token": {
+    "input": 3e-07,
+    "output": 1.2e-06
+  },
+  "pass_metrics": {
+    "agent_0_pass": 140,
+    "agent_1_pass": 140,
+    "union_pass": 151,
+    "both_agree_pass": 129,
+    "only_agent_0": 11,
+    "only_agent_1": 11,
+    "both_fail": 115
+  },
+  "pass": 151,
+  "cost_per_pass_usd": 0.1179,
+  "parts": {
+    "n216_federated": {
+      "agent_0": {
+        "instances": 216,
+        "pass": 115,
+        "input_tokens": 22881184,
+        "output_tokens": 6013722,
+        "api_calls": 18474,
+        "cost_usd": 14.0808
+      },
+      "agent_1": {
+        "instances": 216,
+        "pass": 116,
+        "input_tokens": 22881184,
+        "output_tokens": 6013722,
+        "api_calls": 18474,
+        "cost_usd": 14.0808
+      },
+      "union_pass": 124
+    },
+    "n50_federated": {
+      "agent_0": {
+        "instances": 50,
+        "pass": 25,
+        "input_tokens": 5899280,
+        "output_tokens": 1627096,
+        "api_calls": 4534,
+        "cost_usd": 3.7223
+      },
+      "agent_1": {
+        "instances": 50,
+        "pass": 24,
+        "input_tokens": 5899280,
+        "output_tokens": 1627096,
+        "api_calls": 4534,
+        "cost_usd": 3.7223
+      },
+      "union_pass": 27
+    }
+  },
+  "notes": {
+    "headline_metric": "UNION (oracle-best across 2 agents)",
+    "preds_json_source": "each sub-run preds.json (orchestrator headline pick)",
+    "n50_a0_eval_recomputed_from_output_json": true,
+    "stuck_instances_marked_fail": [
+      "instance_ansible__ansible-395e5e20fab9cad517243372fa3c3c5d9e09ab2a-v7eee2454f617569fd6889f2211f75bc02a35f9f8"
+    ]
+  }
+}

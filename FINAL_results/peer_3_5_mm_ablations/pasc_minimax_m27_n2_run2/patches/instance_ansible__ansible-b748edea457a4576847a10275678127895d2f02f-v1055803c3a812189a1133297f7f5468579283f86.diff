@@ -1,0 +1,229 @@
+diff --git a/lib/ansible/galaxy/api.py b/lib/ansible/galaxy/api.py
+index 1b03ce9354..52862d7e3b 100644
+--- a/lib/ansible/galaxy/api.py
++++ b/lib/ansible/galaxy/api.py
+@@ -18,7 +18,7 @@ from ansible.module_utils.six import string_types
+ from ansible.module_utils.six.moves.urllib.error import HTTPError
+ from ansible.module_utils.six.moves.urllib.parse import quote as urlquote, urlencode, urlparse
+ from ansible.module_utils._text import to_bytes, to_native, to_text
+-from ansible.module_utils.urls import open_url
++from ansible.module_utils.urls import open_url, prepare_multipart
+ from ansible.utils.display import Display
+ from ansible.utils.hashing import secure_hash_s
+ 
+@@ -425,28 +425,23 @@ class GalaxyAPI:
+                                "build' to create a proper release artifact." % to_native(collection_path))
+ 
+         with open(b_collection_path, 'rb') as collection_tar:
+-            data = collection_tar.read()
++            collection_data = collection_tar.read()
+ 
+-        boundary = '--------------------------%s' % uuid.uuid4().hex
+         b_file_name = os.path.basename(b_collection_path)
+-        part_boundary = b"--" + to_bytes(boundary, errors='surrogate_or_strict')
+-
+-        form = [
+-            part_boundary,
+-            b"Content-Disposition: form-data; name=\"sha256\"",
+-            b"",
+-            to_bytes(secure_hash_s(data, hash_func=hashlib.sha256), errors='surrogate_or_strict'),
+-            part_boundary,
+-            b"Content-Disposition: file; name=\"file\"; filename=\"%s\"" % b_file_name,
+-            b"Content-Type: application/octet-stream",
+-            b"",
+-            data,
+-            b"%s--" % part_boundary,
+-        ]
+-        data = b"\r\n".join(form)
++
++        form = {
++            'sha256': secure_hash_s(collection_data, hash_func=hashlib.sha256),
++            'file': {
++                'filename': to_native(b_file_name),
++                'content': collection_data,
++                'mime_type': 'application/octet-stream',
++            },
++        }
++
++        content_type, data = prepare_multipart(form)
+ 
+         headers = {
+-            'Content-type': 'multipart/form-data; boundary=%s' % boundary,
++            'Content-type': content_type,
+             'Content-length': len(data),
+         }
+ 
+diff --git a/lib/ansible/module_utils/urls.py b/lib/ansible/module_utils/urls.py
+index 12ca9bc7a7..b294bff427 100644
+--- a/lib/ansible/module_utils/urls.py
++++ b/lib/ansible/module_utils/urls.py
+@@ -42,6 +42,12 @@ import re
+ import socket
+ import sys
+ import tempfile
++
++try:
++    from collections.abc import Mapping
++except ImportError:
++    # Python 2
++    from collections import Mapping
+ import traceback
+ 
+ from contextlib import contextmanager
+@@ -1589,3 +1595,78 @@ def fetch_file(module, url, data=None, headers=None, method=None,
+     except Exception as e:
+         module.fail_json(msg="Failure downloading %s, %s" % (url, to_native(e)))
+     return fetch_temp_file.name
++
++
++def prepare_multipart(fields):
++    """
++    Prepare a multipart/form-data body from a dictionary of fields.
++
++    :arg fields: A mapping of field names to field values. Field values can be:
++        - A string or bytes value (plain text field)
++        - A mapping with optional keys:
++            - "filename": The filename to use for the file field (if content is not provided, the file is read from disk)
++            - "content": The content of the file (string or bytes)
++            - "mime_type": The MIME type for the file (optional, defaults to application/octet-stream)
++    :returns: A tuple of (content_type, body) where content_type is the Content-Type header
++              and body is the multipart body as bytes.
++    :raises TypeError: If fields is not a Mapping or if field values have an invalid type.
++    :raises ValueError: If a mapping field value has neither filename nor content.
++    """
++    import uuid
++
++    from ansible.module_utils.six import string_types
++
++    # Check that fields is a Mapping
++    if not isinstance(fields, Mapping):
++        raise TypeError("fields must be a Mapping, not %s" % type(fields).__name__)
++
++    boundary = '--------------------------%s' % uuid.uuid4().hex
++    body = []
++
++    for name, value in fields.items():
++        if isinstance(value, string_types):
++            # Plain text field
++            body.append(to_bytes('--%s' % boundary))
++            body.append(to_bytes('Content-Disposition: form-data; name="%s"' % name))
++            body.append(b'')
++            body.append(to_bytes(value))
++        elif isinstance(value, bytes):
++            # Plain text field (bytes)
++            body.append(to_bytes('--%s' % boundary))
++            body.append(to_bytes('Content-Disposition: form-data; name="%s"' % name))
++            body.append(b'')
++            body.append(value)
++        elif isinstance(value, Mapping):
++            # File field
++            if 'filename' not in value and 'content' not in value:
++                raise ValueError("A mapping field value must contain at least a 'filename' or a 'content' key")
++
++            filename = value.get('filename')
++            content = value.get('content')
++            mime_type = value.get('mime_type', 'application/octet-stream')
++
++            if filename is not None and content is None:
++                # Read file from disk
++                try:
++                    with open(to_native(filename), 'rb') as f:
++                        content = f.read()
++                except IOError as e:
++                    raise ValueError("Unable to read file '%s': %s" % (filename, to_native(e)))
++
++            body.append(to_bytes('--%s' % boundary))
++            if filename:
++                body.append(to_bytes('Content-Disposition: form-data; name="%s"; filename="%s"' % (name, filename)))
++            else:
++                body.append(to_bytes('Content-Disposition: form-data; name="%s"' % name))
++            body.append(to_bytes('Content-Type: %s' % mime_type))
++            body.append(b'')
++            body.append(to_bytes(content))
++        else:
++            raise TypeError("A field value must be a string, bytes, or a Mapping, not %s" % type(value).__name__)
++
++    # Final boundary
++    body.append(to_bytes('--%s--' % boundary))
++    body.append(b'')
++
++    content_type = 'multipart/form-data; boundary=%s' % boundary
++    return content_type, b'\r\n'.join(body)
+diff --git a/lib/ansible/modules/uri.py b/lib/ansible/modules/uri.py
+index 9110301146..500d822da2 100644
+--- a/lib/ansible/modules/uri.py
++++ b/lib/ansible/modules/uri.py
+@@ -371,7 +371,7 @@ from ansible.module_utils.six import PY2, iteritems, string_types
+ from ansible.module_utils.six.moves.urllib.parse import urlencode, urlsplit
+ from ansible.module_utils._text import to_native, to_text
+ from ansible.module_utils.common._collections_compat import Mapping, Sequence
+-from ansible.module_utils.urls import fetch_url, url_argument_spec
++from ansible.module_utils.urls import fetch_url, prepare_multipart, url_argument_spec
+ 
+ JSON_CANDIDATES = ('text', 'json', 'javascript')
+ 
+@@ -573,7 +573,7 @@ def main():
+         url_username=dict(type='str', aliases=['user']),
+         url_password=dict(type='str', aliases=['password'], no_log=True),
+         body=dict(type='raw'),
+-        body_format=dict(type='str', default='raw', choices=['form-urlencoded', 'json', 'raw']),
++        body_format=dict(type='str', default='raw', choices=['form-multipart', 'form-urlencoded', 'json', 'raw']),
+         src=dict(type='path'),
+         method=dict(type='str', default='GET'),
+         return_content=dict(type='bool', default=False),
+@@ -626,6 +626,11 @@ def main():
+                 module.fail_json(msg='failed to parse body as form_urlencoded: %s' % to_native(e), elapsed=0)
+         if 'content-type' not in [header.lower() for header in dict_headers]:
+             dict_headers['Content-Type'] = 'application/x-www-form-urlencoded'
++    elif body_format == 'form-multipart':
++        if not isinstance(body, Mapping):
++            module.fail_json(msg='body must be a mapping (dict) when body_format is form-multipart', elapsed=0)
++        content_type, body = prepare_multipart(body)
++        dict_headers['Content-Type'] = content_type
+ 
+     if creates is not None:
+         # do not run the command if the line contains creates=filename
+diff --git a/lib/ansible/plugins/action/uri.py b/lib/ansible/plugins/action/uri.py
+index 63280e7881..49ab9b6605 100644
+--- a/lib/ansible/plugins/action/uri.py
++++ b/lib/ansible/plugins/action/uri.py
+@@ -11,6 +11,7 @@ import os
+ 
+ from ansible.errors import AnsibleError, AnsibleAction, _AnsibleActionDone, AnsibleActionFail
+ from ansible.module_utils._text import to_native
++from ansible.module_utils.common._collections_compat import Mapping
+ from ansible.module_utils.parsing.convert_bool import boolean
+ from ansible.plugins.action import ActionBase
+ 
+@@ -30,8 +31,31 @@ class ActionModule(ActionBase):
+ 
+         src = self._task.args.get('src', None)
+         remote_src = boolean(self._task.args.get('remote_src', 'no'), strict=False)
++        body = self._task.args.get('body', None)
++        body_format = self._task.args.get('body_format', 'raw')
+ 
+         try:
++            # Handle form-multipart body file resolution
++            if body_format == 'form-multipart':
++                if not isinstance(body, Mapping):
++                    raise AnsibleActionFail("'body' must be a dictionary (Mapping) when 'body_format' is 'form-multipart', not %s" % type(body).__name__)
++                for name, value in body.items():
++                    if isinstance(value, Mapping) and 'filename' in value and 'content' not in value:
++                        # Need to resolve file and transfer to remote
++                        filename = value['filename']
++                        try:
++                            src_path = self._find_needle('files', filename)
++                        except AnsibleError as e:
++                            raise AnsibleActionFail(to_native(e))
++
++                        tmp_dest = self._connection._shell.join_path(
++                            self._connection._shell.tmpdir,
++                            os.path.basename(src_path)
++                        )
++                        self._transfer_file(src_path, tmp_dest)
++                        self._fixup_perms2((self._connection._shell.tmpdir, tmp_dest))
++                        body[name]['filename'] = to_native(tmp_dest)
++
+             if (src and remote_src) or not src:
+                 # everything is remote, so we just execute the module
+                 # without changing any of the module arguments

@@ -1,0 +1,102 @@
+diff --git a/qutebrowser/browser/qutescheme.py b/qutebrowser/browser/qutescheme.py
+index 7d5b2a84e..cfb238188 100644
+--- a/qutebrowser/browser/qutescheme.py
++++ b/qutebrowser/browser/qutescheme.py
+@@ -297,6 +297,9 @@ def qute_process(url: QUrl) -> _HandlerRet:
+     except KeyError:
+         raise NotFoundError(f"No process {pid}")
+ 
++    if proc is None:
++        raise NotFoundError(f"Data for process {pid} got cleaned up.")
++
+     src = jinja.render('process.html', title=f'Process {pid}', proc=proc)
+     return 'text/html', src
+ 
+diff --git a/qutebrowser/completion/models/miscmodels.py b/qutebrowser/completion/models/miscmodels.py
+index 2bfb7bf93..e5a1f9184 100644
+--- a/qutebrowser/completion/models/miscmodels.py
++++ b/qutebrowser/completion/models/miscmodels.py
+@@ -310,8 +310,9 @@ def process(*, info):
+     utils.unused(info)
+     from qutebrowser.misc import guiprocess
+     model = completionmodel.CompletionModel(column_widths=(10, 10, 80))
++    active_processes = [p for p in guiprocess.all_processes.values() if p is not None]
+     for what, processes in itertools.groupby(
+-            guiprocess.all_processes.values(), lambda proc: proc.what):
++            active_processes, lambda proc: proc.what):
+ 
+         # put successful processes last
+         sorted_processes = sorted(
+diff --git a/qutebrowser/misc/guiprocess.py b/qutebrowser/misc/guiprocess.py
+index 6dcfd318b..55fd2c397 100644
+--- a/qutebrowser/misc/guiprocess.py
++++ b/qutebrowser/misc/guiprocess.py
+@@ -25,14 +25,14 @@ import shlex
+ from typing import Mapping, Sequence, Dict, Optional
+ 
+ from PyQt5.QtCore import (pyqtSlot, pyqtSignal, QObject, QProcess,
+-                          QProcessEnvironment, QByteArray, QUrl)
++                          QProcessEnvironment, QByteArray, QUrl, QTimer)
+ 
+ from qutebrowser.utils import message, log, utils
+ from qutebrowser.api import cmdutils, apitypes
+ from qutebrowser.completion.models import miscmodels
+ 
+ 
+-all_processes: Dict[int, 'GUIProcess'] = {}
++all_processes: Dict[int, Optional['GUIProcess']] = {}
+ last_pid: Optional[int] = None
+ 
+ 
+@@ -61,6 +61,9 @@ def process(tab: apitypes.Tab, pid: int = None, action: str = 'show') -> None:
+     except KeyError:
+         raise cmdutils.CommandError(f"No process found with pid {pid}")
+ 
++    if proc is None:
++        raise cmdutils.CommandError(f"Data for process {pid} got cleaned up")
++
+     if action == 'show':
+         tab.load_url(QUrl(f'qute://process/{pid}'))
+     elif action == 'terminate':
+@@ -185,6 +188,11 @@ class GUIProcess(QObject):
+                 procenv.insert(k, v)
+             self._proc.setProcessEnvironment(procenv)
+ 
++        self._cleanup_timer = QTimer(self)
++        self._cleanup_timer.setInterval(3600 * 1000)  # 1 hour
++        self._cleanup_timer.setSingleShot(True)
++        self._cleanup_timer.timeout.connect(self._do_cleanup)
++
+     def __str__(self) -> str:
+         if self.cmd is None or self.args is None:
+             return f'<unknown {self.what} command>'
+@@ -247,6 +255,13 @@ class GUIProcess(QObject):
+ 
+         message.error(msg)
+ 
++
++    def _do_cleanup(self) -> None:
++        """Clean up the process entry after the cleanup timer expires."""
++        if self.pid is not None and self.pid in all_processes:
++            all_processes[self.pid] = None
++        self._cleanup_timer.stop()
++
+     def _elide_output(self, output: str) -> str:
+         """Shorten long output before showing it."""
+         output = output.strip()
+@@ -287,8 +302,13 @@ class GUIProcess(QObject):
+             if self.stderr:
+                 log.procs.error("Process stderr:\n" + self.stderr.strip())
+             message.error(str(self.outcome) + " See :process for details.")
+-        elif self.verbose:
+-            message.info(str(self.outcome))
++        elif self.outcome.was_successful():
++            self._cleanup_timer.start()
++            if self.verbose:
++                message.info(str(self.outcome))
++        else:
++            if self.verbose:
++                message.info(str(self.outcome))
+ 
+     @pyqtSlot()
+     def _on_started(self) -> None:

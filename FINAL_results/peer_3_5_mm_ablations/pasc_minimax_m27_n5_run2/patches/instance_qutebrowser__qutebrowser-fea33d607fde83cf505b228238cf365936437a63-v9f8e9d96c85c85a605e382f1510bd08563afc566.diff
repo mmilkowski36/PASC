@@ -1,0 +1,48 @@
+diff --git a/qutebrowser/browser/webengine/webview.py b/qutebrowser/browser/webengine/webview.py
+index a04d2b813..b609d2025 100644
+--- a/qutebrowser/browser/webengine/webview.py
++++ b/qutebrowser/browser/webengine/webview.py
+@@ -139,7 +139,7 @@ def extra_suffixes_workaround(upstream_mimetypes):
+     WORKAROUND: for https://bugreports.qt.io/browse/QTBUG-116905
+     Affected Qt versions > 6.2.2 (probably) < 6.7.0
+     """
+-    if not (qtutils.version_check("6.2.3") and not qtutils.version_check("6.7.0")):
++    if not (qtutils.version_check("6.2.3", compiled=False) and not qtutils.version_check("6.7.0", compiled=False)):
+         return set()
+ 
+     suffixes = {entry for entry in upstream_mimetypes if entry.startswith(".")}
+diff --git a/qutebrowser/utils/qtutils.py b/qutebrowser/utils/qtutils.py
+index 5e36a90d2..4a67f5bbf 100644
+--- a/qutebrowser/utils/qtutils.py
++++ b/qutebrowser/utils/qtutils.py
+@@ -83,7 +83,10 @@ def version_check(version: str,
+     Args:
+         version: The version to check against.
+         exact: if given, check with == instead of >=
+-        compiled: Set to False to not check the compiled version.
++        compiled: If True (default), also checks the compiled Qt version
++                  (QT_VERSION_STR) and PyQt version (PYQT_VERSION_STR) in
++                  addition to the runtime version. If False, only checks
++                  the runtime Qt version from qVersion().
+     """
+     if compiled and exact:
+         raise ValueError("Can't use compiled=True with exact=True!")
+diff --git a/tests/unit/browser/webengine/test_webview.py b/tests/unit/browser/webengine/test_webview.py
+index 7eeec3158..ad7f7b8a8 100644
+--- a/tests/unit/browser/webengine/test_webview.py
++++ b/tests/unit/browser/webengine/test_webview.py
+@@ -81,12 +81,12 @@ def suffix_mocks(monkeypatch):
+     monkeypatch.setattr(mimetypes, "guess_all_extensions", guess)
+     monkeypatch.setattr(mimetypes, "types_map", types_map)
+ 
+-    def version(string):
++    def version(string, compiled=False):
+         if string == "6.2.3":
+             return True
+         if string == "6.7.0":
+             return False
+-        raise AssertionError(f"unexpected version {string}")
++        raise AssertionError(f"unexpected version {string} compiled={compiled}")
+ 
+     monkeypatch.setattr(qtutils, "version_check", version)
+ 

@@ -1,0 +1,41 @@
+{
+  "config": "single_minimax_m27_run3",
+  "model": "MiniMax-M2.7",
+  "set": "swe_bench_pro_python (266) \u2014 mini-swe-agent single, MM-2.7 (+ M2.7-highspeed on 100-subset) temp=0",
+  "instances": 266,
+  "trajectories": 277,
+  "steps": 18035,
+  "api_calls": 18042,
+  "input_tokens": 20136350,
+  "output_tokens": 4753200,
+  "cached_input_tokens": 0,
+  "cost_usd_total_reported_by_trajectories": 11.7447,
+  "cost_per_instance_usd_reported_by_trajectories": 0.0442,
+  "cost_per_pass_usd_reported_by_trajectories": 0.0864,
+  "cost_dashboard_estimate_x3_74": 43.9253,
+  "note_billed_higher": "MiniMax dashboard observed ~3.74\u00d7 higher billing than visible trajectory tokens.",
+  "tokens_per_instance": {
+    "input": 75700.6,
+    "output": 17869.2,
+    "cached_input": 0.0
+  },
+  "pricing_per_token": {
+    "input": 3e-07,
+    "output": 1.2e-06,
+    "cache_read": 6e-08,
+    "cache_write": 3.75e-07
+  },
+  "pass": 136,
+  "pass_pct": 51.13,
+  "notes": {
+    "merged_from": [
+      "mm76run2/single_minimax_m27_run_76 (76 instances, MM-2.7)",
+      "runs/single_minimax_m27_remaining_90 (main 90-subset, MM-2.7)",
+      "runs/single_minimax_m27_remaining_90_tail20 (side-run, MM-2.7)",
+      "runs/single_minimax_m27_remaining_90_missing5 (fill 5 missing, MM-2.7)",
+      "runs/single_minimax_m27_highspeed_remaining_100 (100-subset, MM-2.7-highspeed)"
+    ],
+    "model_mix": "76 + 90 (= 166 instances) used MiniMax-M2.7 regular; 100 instances used MiniMax-M2.7-highspeed.",
+    "merge_policy": "76 + 190 disjoint key union \u2192 full 266."
+  }
+}

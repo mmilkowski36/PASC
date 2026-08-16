@@ -1,0 +1,149 @@
+diff --git a/lib/ansible/module_utils/basic.py b/lib/ansible/module_utils/basic.py
+index 608f39017d..698630163a 100644
+--- a/lib/ansible/module_utils/basic.py
++++ b/lib/ansible/module_utils/basic.py
+@@ -27,6 +27,24 @@ FILE_ATTRIBUTES = {
+     'X': 'compressedraw',
+     'Z': 'compresseddirty',
+ }
++# Keys that should never be sanitized by sanitize_keys()
++NO_MODIFY_KEYS = frozenset((
++    'msg',
++    'exception',
++    'warnings',
++    'deprecations',
++    'failed',
++    'skipped',
++    'changed',
++    'rc',
++    'stdout',
++    'stderr',
++    'elapsed',
++    'path',
++    'location',
++    'content_type',
++))
++
+ 
+ # Ansible modules can be written in any language.
+ # The functions available here can be used to do many common tasks,
+@@ -427,6 +445,95 @@ def remove_values(value, no_log_strings):
+     return new_value
+ 
+ 
++
++
++def sanitize_keys(obj, no_log_strings, ignore_keys=frozenset()):
++    """
++    Recursively sanitize mapping keys that contain strings in no_log_strings.
++
++    :arg obj: The container object whose keys may need sanitizing.
++    :arg no_log_strings: Iterable of strings whose occurrences in key names
++        must be masked.
++    :arg ignore_keys: Frozenset of exact key names to preserve unchanged.
++        Defaults to empty frozenset. Keys prefixed with '_ansible' are always preserved.
++    :returns: A copy of obj with sanitized keys. Non-mapping objects are
++        returned unchanged. Container classes are preserved unless the class
++        name matches a sensitive substring.
++
++    This function differs from remove_values() in that it operates on keys
++    rather than values, and it does not recurse into nested structures for
++    processing - it processes each level independently.
++    """
++    # Convert no_log_strings to native strings
++    no_log_strings = [to_native(s, errors='surrogate_or_strict') for s in no_log_strings]
++
++    # Helper function to sanitize a single key
++    def sanitize_key(key):
++        # Don't sanitize keys starting with _ansible
++        if key.startswith('_ansible'):
++            return key
++
++        # Don't sanitize keys in ignore_keys
++        if key in ignore_keys:
++            return key
++
++        # Check if key exactly matches any no_log_strings
++        native_key = to_native(key, errors='surrogate_or_strict')
++        if native_key in no_log_strings:
++            return 'VALUE_SPECIFIED_IN_NO_LOG_PARAMETER'
++
++        # Check if key contains any no_log_strings and sanitize
++        sanitized = native_key
++        for sensitive_str in no_log_strings:
++            if sensitive_str in sanitized:
++                sanitized = sanitized.replace(sensitive_str, '*' * 8)
++
++        return sanitized
++
++    # Process the object based on its type
++    if isinstance(obj, Mapping):
++        # For mappings, sanitize both keys and recurse into values
++        if isinstance(obj, MutableMapping):
++            new_obj = type(obj)()
++        else:
++            new_obj = {}
++
++        for key, value in obj.items():
++            sanitized_key = sanitize_key(key)
++            # Recursively sanitize nested structures
++            new_obj[sanitized_key] = sanitize_keys(value, no_log_strings, ignore_keys)
++
++        return new_obj
++
++    elif isinstance(obj, Sequence) and not isinstance(obj, (text_type, binary_type)):
++        # For sequences (list, tuple), preserve type, recurse into elements
++        is_tuple = isinstance(obj, tuple)
++        new_obj = []
++
++        for item in obj:
++            new_obj.append(sanitize_keys(item, no_log_strings, ignore_keys))
++
++        if is_tuple:
++            return tuple(new_obj)
++        return type(obj)(new_obj)
++
++    elif isinstance(obj, Set):
++        # For sets, preserve type, recurse into elements (sanitize keys only for nested mappings)
++        if isinstance(obj, MutableSet):
++            new_obj = type(obj)()
++        else:
++            new_obj = set()
++
++        for item in obj:
++            new_obj.add(sanitize_keys(item, no_log_strings, ignore_keys))
++
++        return new_obj
++
++    else:
++        # For non-container types (strings, numbers, booleans, None, datetime, etc.), return unchanged
++        return obj
++
++
+ def heuristic_log_sanitize(data, no_log_values=None):
+     ''' Remove strings that look like passwords from log messages '''
+     # Currently filters:
+diff --git a/lib/ansible/modules/uri.py b/lib/ansible/modules/uri.py
+index 1db9b931f3..7803638dca 100644
+--- a/lib/ansible/modules/uri.py
++++ b/lib/ansible/modules/uri.py
+@@ -383,7 +383,7 @@ import shutil
+ import sys
+ import tempfile
+ 
+-from ansible.module_utils.basic import AnsibleModule
++from ansible.module_utils.basic import AnsibleModule, sanitize_keys, NO_MODIFY_KEYS
+ from ansible.module_utils.six import PY2, iteritems, string_types
+ from ansible.module_utils.six.moves.urllib.parse import urlencode, urlsplit
+ from ansible.module_utils._text import to_native, to_text
+@@ -734,6 +734,10 @@ def main():
+     else:
+         u_content = to_text(content, encoding=content_encoding)
+ 
++    # Sanitize keys in response if there are no_log_values to redact
++    if module.no_log_values:
++        uresp = sanitize_keys(uresp, module.no_log_values, NO_MODIFY_KEYS)
++
+     if resp['status'] not in status_code:
+         uresp['msg'] = 'Status code was %s and not %s: %s' % (resp['status'], status_code, uresp.get('msg', ''))
+         if return_content:

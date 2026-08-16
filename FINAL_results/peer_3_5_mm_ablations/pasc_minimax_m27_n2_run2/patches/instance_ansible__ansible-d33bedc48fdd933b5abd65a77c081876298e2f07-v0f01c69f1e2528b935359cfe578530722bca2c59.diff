@@ -1,0 +1,521 @@
+diff --git a/lib/ansible/config/base.yml b/lib/ansible/config/base.yml
+index d63eac8ac3..fb0f87f3f6 100644
+--- a/lib/ansible/config/base.yml
++++ b/lib/ansible/config/base.yml
+@@ -1054,7 +1054,7 @@ DEFAULT_ROLES_PATH:
+   yaml: {key: defaults.roles_path}
+ DEFAULT_SELINUX_SPECIAL_FS:
+   name: Problematic file systems
+-  default: fuse, nfs, vboxsf, ramfs, 9p, vfat
++  default: [fuse, nfs, vboxsf, ramfs, 9p, vfat]
+   description:
+     - "Some filesystems do not support safe operations and/or return inconsistent errors,
+        this setting makes Ansible 'tolerate' those in the list without causing fatal errors."
+@@ -1333,7 +1333,7 @@ DISPLAY_SKIPPED_HOSTS:
+   type: boolean
+ DISPLAY_TRACEBACK:
+   name: Control traceback display
+-  default: never
++  default: [never]
+   description: When to include tracebacks in extended error messages
+   env:
+     - name: ANSIBLE_DISPLAY_TRACEBACK
+@@ -1731,7 +1731,7 @@ INVENTORY_EXPORT:
+   type: bool
+ INVENTORY_IGNORE_EXTS:
+   name: Inventory ignore extensions
+-  default: "{{(REJECT_EXTS + ('.orig', '.cfg', '.retry'))}}"
++  default: "{{(REJECT_EXTS + ['.orig', '.cfg', '.retry'])}}"
+   description: List of extensions to ignore when using a directory as an inventory source.
+   env: [{name: ANSIBLE_INVENTORY_IGNORE}]
+   ini:
+@@ -1788,7 +1788,7 @@ INJECT_FACTS_AS_VARS:
+   version_added: "2.5"
+ MODULE_IGNORE_EXTS:
+   name: Module ignore extensions
+-  default: "{{(REJECT_EXTS + ('.yaml', '.yml', '.ini'))}}"
++  default: "{{(REJECT_EXTS + ['.yaml', '.yml', '.ini'])}}"
+   description:
+     - List of extensions to ignore when looking for modules to load.
+     - This is for rejecting script and binary module fallback extensions.
+diff --git a/lib/ansible/config/manager.py b/lib/ansible/config/manager.py
+index 0f5e868369..e26d385339 100644
+--- a/lib/ansible/config/manager.py
++++ b/lib/ansible/config/manager.py
+@@ -26,6 +26,11 @@ from ansible.parsing.quoting import unquote
+ from ansible.utils.path import cleanup_tmp_file, makedirs_safe, unfrackpath
+ 
+ 
++try:
++    from ansible.module_utils._internal._datatag import AnsibleTagHelper
++except ImportError:
++    AnsibleTagHelper = None
++
+ INTERNAL_DEFS = {'lookup': ('_terms',)}
+ 
+ GALAXY_SERVER_DEF = [
+@@ -66,79 +71,84 @@ def _get_config_label(plugin_type: str, plugin_name: str, config: str) -> str:
+ 
+ 
+ # FIXME: see if we can unify in module_utils with similar function used by argspec
+-def ensure_type(value, value_type, origin=None, origin_ftype=None):
+-    """ return a configuration variable with casting
+-    :arg value: The value to ensure correct typing of
+-    :kwarg value_type: The type of the value.  This can be any of the following strings:
+-        :boolean: sets the value to a True or False value
+-        :bool: Same as 'boolean'
+-        :integer: Sets the value to an integer or raises a ValueType error
+-        :int: Same as 'integer'
+-        :float: Sets the value to a float or raises a ValueType error
+-        :list: Treats the value as a comma separated list.  Split the value
+-            and return it as a python list.
+-        :none: Sets the value to None
+-        :path: Expands any environment variables and tilde's in the value.
+-        :tmppath: Create a unique temporary directory inside of the directory
+-            specified by value and return its path.
+-        :temppath: Same as 'tmppath'
+-        :tmp: Same as 'tmppath'
+-        :pathlist: Treat the value as a typical PATH string.  (On POSIX, this
+-            means comma separated strings.)  Split the value and then expand
+-            each part for environment variables and tildes.
+-        :pathspec: Treat the value as a PATH string. Expands any environment variables
+-            tildes's in the value.
+-        :str: Sets the value to string types.
+-        :string: Same as 'str'
+-    """
+-
++def _ensure_type(value, value_type, origin=None, origin_ftype=None):
++    """Internal function for type conversion without tag handling."""
+     errmsg = ''
+     basedir = None
+     if origin and os.path.isabs(origin) and os.path.exists(to_bytes(origin)):
+         basedir = origin
+ 
+-    if value_type:
+-        value_type = value_type.lower()
+-
+-    if value is not None:
+-        if value_type in ('boolean', 'bool'):
++    match value_type:
++        case 'boolean' | 'bool':
++            if value is None:
++                pass  # Pass through None values
++            # Check if value is hashable before membership testing
++            try:
++                hash(value)
++            except TypeError:
++                # Unhashable value, convert to string first for boolean check
++                value = to_text(value, errors='surrogate_or_strict')
+             value = boolean(value, strict=False)
+ 
+-        elif value_type in ('integer', 'int'):
+-            if not isinstance(value, int):
++        case 'integer' | 'int':
++            if value is None:
++                pass  # Pass through None values
++            elif isinstance(value, bool):
++                value = int(value)
++            elif not isinstance(value, int):
+                 try:
+-                    if (decimal_value := decimal.Decimal(value)) == (int_part := int(decimal_value)):
++                    decimal_value = decimal.Decimal(value)
++                    int_part = int(decimal_value)
++                    # Check that the mantissa is zero (no fractional part)
++                    if decimal_value.as_tuple().exponent >= 0:
+                         value = int_part
+                     else:
+-                        errmsg = 'int'
+-                except decimal.DecimalException:
++                        # Non-zero fractional part, check if it's effectively an integer
++                        if decimal_value == int_part:
++                            value = int_part
++                        else:
++                            errmsg = 'int'
++                except (decimal.DecimalException, ValueError, TypeError):
+                     errmsg = 'int'
+ 
+-        elif value_type == 'float':
+-            if not isinstance(value, float):
+-                value = float(value)
++        case 'float':
++            if value is None:
++                pass  # Pass through None values
++            elif not isinstance(value, float):
++                try:
++                    value = float(value)
++                except (ValueError, TypeError):
++                    errmsg = 'float'
+ 
+-        elif value_type == 'list':
+-            if isinstance(value, string_types):
++        case 'list':
++            if value is None:
++                pass  # Pass through None values
++            elif isinstance(value, string_types):
+                 value = [unquote(x.strip()) for x in value.split(',')]
+-            elif not isinstance(value, Sequence):
++            elif isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
++                value = list(value)
++            elif not isinstance(value, list):
+                 errmsg = 'list'
+ 
+-        elif value_type == 'none':
++        case 'none':
+             if value == "None":
+                 value = None
+ 
+             if value is not None:
+                 errmsg = 'None'
+ 
+-        elif value_type == 'path':
+-            if isinstance(value, string_types):
++        case 'path':
++            if value is None:
++                pass  # Pass through None values
++            elif isinstance(value, string_types):
+                 value = resolve_path(value, basedir=basedir)
+             else:
+                 errmsg = 'path'
+ 
+-        elif value_type in ('tmp', 'temppath', 'tmppath'):
+-            if isinstance(value, string_types):
++        case 'tmp' | 'temppath' | 'tmppath':
++            if value is None:
++                pass  # Pass through None values
++            elif isinstance(value, string_types):
+                 value = resolve_path(value, basedir=basedir)
+                 if not os.path.exists(value):
+                     makedirs_safe(value, 0o700)
+@@ -148,46 +158,119 @@ def ensure_type(value, value_type, origin=None, origin_ftype=None):
+             else:
+                 errmsg = 'temppath'
+ 
+-        elif value_type == 'pathspec':
++        case 'pathspec':
+             if isinstance(value, string_types):
+                 value = value.split(os.pathsep)
+ 
+-            if isinstance(value, Sequence):
+-                value = [resolve_path(x, basedir=basedir) for x in value]
++            if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
++                # Verify all elements are strings
++                if all(isinstance(x, string_types) for x in value):
++                    value = [resolve_path(x, basedir=basedir) for x in value]
++                else:
++                    errmsg = 'pathspec'
+             else:
+                 errmsg = 'pathspec'
+ 
+-        elif value_type == 'pathlist':
++        case 'pathlist':
+             if isinstance(value, string_types):
+                 value = [x.strip() for x in value.split(',')]
+ 
+-            if isinstance(value, Sequence):
+-                value = [resolve_path(x, basedir=basedir) for x in value]
++            if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
++                # Verify all elements are strings
++                if all(isinstance(x, string_types) for x in value):
++                    value = [resolve_path(x, basedir=basedir) for x in value]
++                else:
++                    errmsg = 'pathlist'
+             else:
+                 errmsg = 'pathlist'
+ 
+-        elif value_type in ('dict', 'dictionary'):
+-            if not isinstance(value, Mapping):
++        case 'dict' | 'dictionary':
++            if isinstance(value, Mapping):
++                value = dict(value)
++            else:
+                 errmsg = 'dictionary'
+ 
+-        elif value_type in ('str', 'string'):
+-            if isinstance(value, (string_types, bool, int, float, complex)):
++        case 'str' | 'string':
++            if value is None:
++                pass  # Pass through None values
++            elif isinstance(value, (bytes, bytearray)):
++                errmsg = 'string'
++            elif isinstance(value, (string_types, bool, int, float, complex)):
+                 value = to_text(value, errors='surrogate_or_strict')
+                 if origin_ftype and origin_ftype == 'ini':
+                     value = unquote(value)
+             else:
+                 errmsg = 'string'
+ 
+-        # defaults to string type
+-        elif isinstance(value, (string_types)):
+-            value = to_text(value, errors='surrogate_or_strict')
+-            if origin_ftype and origin_ftype == 'ini':
+-                value = unquote(value)
++        case _:
++            # defaults to string type
++            if value is None:
++                pass  # Pass through None values
++            elif isinstance(value, (string_types, bytes, bytearray)):
++                value = to_text(value, errors='surrogate_or_strict')
++                if origin_ftype and origin_ftype == 'ini':
++                    value = unquote(value)
++
++    if errmsg:
++        raise ValueError(f'Invalid type provided for {errmsg!r}: {value!r}')
+ 
+-        if errmsg:
+-            raise ValueError(f'Invalid type provided for {errmsg!r}: {value!r}')
++    return value
+ 
+-    return to_text(value, errors='surrogate_or_strict', nonstring='passthru')
++
++def ensure_type(value, value_type, origin=None, origin_ftype=None):
++    """Return a configuration variable with casting, preserving tags on converted values.
++
++    :arg value: The value to ensure correct typing of
++    :kwarg value_type: The type of the value. This can be any of the following strings:
++        :boolean: sets the value to a True or False value
++        :bool: Same as 'boolean'
++        :integer: Sets the value to an integer or raises a ValueType error
++        :int: Same as 'integer'
++        :float: Sets the value to a float or raises a ValueType error
++        :list: Treats the value as a comma separated list. Split the value
++            and return it as a python list.
++        :none: Sets the value to None
++        :path: Expands any environment variables and tilde's in the value.
++        :tmppath: Create a unique temporary directory inside of the directory
++            specified by value and return its path.
++        :temppath: Same as 'tmppath'
++        :tmp: Same as 'tmppath'
++        :pathlist: Treat the value as a typical PATH string. (On POSIX, this
++            means comma separated strings.) Split the value and then expand
++            each part for environment variables and tildes.
++        :pathspec: Treat the value as a PATH string. Expands any environment variables
++            tildes's in the value.
++        :str: Sets the value to string types.
++        :string: Same as 'str'
++    """
++    try:
++        from ansible.module_utils._internal._datatag import AnsibleTaggedObject, AnsibleTagHelper
++        ANsibleTagHelper_AVAILABLE = AnsibleTagHelper is not None
++    except ImportError:
++        AnsibleTaggedObject = None
++        AnsibleTagHelper = None
++        AnsibleTagHelper_AVAILABLE = False
++
++    # Preserve tags from the original value
++    if AnsibleTaggedObject is not None and isinstance(value, AnsibleTaggedObject):
++        original_tags = AnsibleTagHelper.tags(value)
++        original_value_for_tag = value
++    else:
++        original_tags = frozenset()
++        original_value_for_tag = None
++
++    # Perform the actual type conversion
++    result = _ensure_type(value, value_type, origin=origin, origin_ftype=origin_ftype)
++
++    # Propagate tags to result if type is not temppath, tmppath, or tmp
++    if original_tags and AnsibleTagHelper_AVAILABLE and value_type not in ('tmp', 'temppath', 'tmppath'):
++        try:
++            result = AnsibleTagHelper.tag_copy(original_value_for_tag, result)
++        except (TypeError, AttributeError):
++            # Value may not be taggable, that's okay
++            pass
++
++    return to_text(result, errors='surrogate_or_strict', nonstring='passthru')
+ 
+ 
+ # FIXME: see if this can live in utils/path
+@@ -314,6 +397,7 @@ class ConfigManager(object):
+         self._base_defs = {}
+         self._plugins = {}
+         self._parsers = {}
++        self._errors = []
+ 
+         self._config_file = conf_file
+ 
+@@ -376,10 +460,22 @@ class ConfigManager(object):
+                 # FIXME: This really should be using an immutable sandboxed native environment, not just native environment
+                 t = NativeEnvironment().from_string(value)
+                 value = t.render(variables)
+-            except Exception:
+-                pass  # not templatable
++            except Exception as e:
++                # Capture exceptions during template rendering and add to errors list
++                # for deferred warnings rather than failing silently
++                self._errors.append("Error templating default value %r: %s" % (value, to_native(e)))
+         return value
+ 
++    def _report_config_warnings(self):
++        """Report accumulated configuration errors as warnings."""
++        try:
++            from ansible.module_utils._internal._errors import error_as_warning
++            for error in self._errors:
++                error_as_warning(error)
++        except ImportError:
++            pass
++        self._errors = []
++
+     def _read_config_yaml_file(self, yml_file):
+         # TODO: handle relative paths as relative to the directory containing the current playbook instead of CWD
+         # Currently this is only used with absolute paths to the `ansible/config` directory
+diff --git a/lib/ansible/constants.py b/lib/ansible/constants.py
+index 7648feebbf..5fe30edb0d 100644
+--- a/lib/ansible/constants.py
++++ b/lib/ansible/constants.py
+@@ -60,7 +60,7 @@ COLOR_CODES = {
+     'magenta': u'0;35', 'bright magenta': u'1;35',
+     'normal': u'0',
+ }
+-REJECT_EXTS = ('.pyc', '.pyo', '.swp', '.bak', '~', '.rpm', '.md', '.txt', '.rst')
++REJECT_EXTS = ['.pyc', '.pyo', '.swp', '.bak', '~', '.rpm', '.md', '.txt', '.rst']
+ BOOL_TRUE = BOOLEANS_TRUE
+ COLLECTION_PTYPE_COMPAT = {'module': 'modules'}
+ 
+diff --git a/lib/ansible/module_utils/parsing/convert_bool.py b/lib/ansible/module_utils/parsing/convert_bool.py
+index 594ede436f..69b26a3e90 100644
+--- a/lib/ansible/module_utils/parsing/convert_bool.py
++++ b/lib/ansible/module_utils/parsing/convert_bool.py
+@@ -13,6 +13,15 @@ BOOLEANS = BOOLEANS_TRUE.union(BOOLEANS_FALSE)
+ 
+ 
+ def boolean(value, strict=True):
++    # Check if value is hashable before attempting membership checking
++    if not isinstance(value, bool):
++        try:
++            hash(value)
++        except TypeError:
++            # For unhashable values, use non-strict mode to return False
++            if strict:
++                raise
++            return False
+     if isinstance(value, bool):
+         return value
+ 
+diff --git a/lib/ansible/plugins/list.py b/lib/ansible/plugins/list.py
+index a5a877ec99..c984804deb 100644
+--- a/lib/ansible/plugins/list.py
++++ b/lib/ansible/plugins/list.py
+@@ -81,7 +81,7 @@ def _list_plugins_from_paths(ptype, dirs, collection, depth=0):
+                     else:
+                         if any([
+                                 plugin in C.IGNORE_FILES,                # general files to ignore
+-                                to_native(b_ext) in C.REJECT_EXTS,       # general extensions to ignore
++                                any(to_native(b_ext) == ext for ext in C.REJECT_EXTS),       # general extensions to ignore
+                                 b_ext in (b'.yml', b'.yaml', b'.json'),  # ignore docs files TODO: constant!
+                                 plugin in IGNORE.get(bkey, ()),          # plugin in reject list
+                                 os.path.islink(full_path),               # skip aliases, author should document in 'aliases' field
+diff --git a/lib/ansible/plugins/loader.py b/lib/ansible/plugins/loader.py
+index b29dda8a76..e05ab2682d 100644
+--- a/lib/ansible/plugins/loader.py
++++ b/lib/ansible/plugins/loader.py
+@@ -673,7 +673,7 @@ class PluginLoader:
+         # look for any matching extension in the package location (sans filter)
+         found_files = [f
+                        for f in glob.iglob(os.path.join(pkg_path, n_resource) + '.*')
+-                       if os.path.isfile(f) and not f.endswith(C.MODULE_IGNORE_EXTS)]
++                       if os.path.isfile(f) and not any(f.endswith(ext) for ext in C.MODULE_IGNORE_EXTS)]
+ 
+         if not found_files:
+             return plugin_load_context.nope('failed fuzzy extension match for {0} in {1}'.format(full_name, acr.collection))
+diff --git a/test_ensure_type.py b/test_ensure_type.py
+new file mode 100644
+index 0000000000..931b66b943
+--- /dev/null
++++ b/test_ensure_type.py
+@@ -0,0 +1,97 @@
++#!/usr/bin/env python
++"""Test script for ensure_type() function issues mentioned in PR description."""
++
++import sys
++from collections.abc import Sequence, Mapping
++from ansible.config.manager import ensure_type
++
++def test_unhashable():
++    """Test unhashable values with bool type - should not raise TypeError."""
++    class SomeUnhashableObject:
++        def __hash__(self):
++            raise TypeError("I am unhashable!")
++        def __bool__(self):
++            return True
++    
++    try:
++        result = ensure_type(SomeUnhashableObject(), 'bool')
++        print("✓ test_unhashable: PASSED - returned", result)
++    except TypeError as e:
++        print("✗ test_unhashable: FAILED - raised TypeError:", e)
++        return False
++    return True
++
++def test_byte_values():
++    """Test byte values with str type - should report clear error."""
++    try:
++        result = ensure_type(b'test', 'str')
++        print("✗ test_byte_values: FAILED - should have raised error, got:", result)
++        return False
++    except (ValueError, TypeError) as e:
++        print("✓ test_byte_values: PASSED - raised exception:", e)
++        return True
++    except Exception as e:
++        print("✗ test_byte_values: FAILED - raised unexpected exception:", type(e).__name__, e)
++        return False
++
++def test_sequence_to_list():
++    """Test sequence conversion to list."""
++    result = ensure_type(('a', 1), 'list')
++    # Convert to list - should preserve element types
++    if isinstance(result, list) and result == ['a', 1]:
++        print("✓ test_sequence_to_list: PASSED - converted to", result)
++        return True
++    else:
++        print("✗ test_sequence_to_list: FAILED - expected ['a', 1], got:", result, "type:", type(result))
++        return False
++
++def test_mapping_to_dict():
++    """Test mapping conversion to dict."""
++    class CustomMapping(Mapping):
++        def __init__(self):
++            self._data = {'a': 1, 'b': 2}
++        def __getitem__(self, key):
++            return self._data[key]
++        def __iter__(self):
++            return iter(self._data)
++        def __len__(self):
++            return len(self._data)
++    
++    result = ensure_type(CustomMapping(), 'dict')
++    if isinstance(result, dict):
++        print("✓ test_mapping_to_dict: PASSED - converted to dict:", result)
++        return True
++    else:
++        print("✗ test_mapping_to_dict: FAILED - expected dict, got:", type(result).__name__)
++        return False
++
++def test_boolean_to_int():
++    """Test boolean to integer conversion."""
++    true_result = ensure_type(True, 'int')
++    false_result = ensure_type(False, 'int')
++    
++    if true_result == 1 and false_result == 0:
++        print("✓ test_boolean_to_int: PASSED - True→1, False→0")
++        return True
++    else:
++        print("✗ test_boolean_to_int: FAILED - True→{} (expected 1), False→{} (expected 0)".format(true_result, false_result))
++        return False
++
++if __name__ == '__main__':
++    print("Testing ensure_type() function issues...")
++    print()
++    
++    results = []
++    results.append(test_unhashable())
++    results.append(test_byte_values())
++    results.append(test_sequence_to_list())
++    results.append(test_mapping_to_dict())
++    results.append(test_boolean_to_int())
++    
++    print()
++    if all(results):
++        print("All tests passed!")
++        sys.exit(0)
++    else:
++        print("Some tests failed!")
++        sys.exit(1)

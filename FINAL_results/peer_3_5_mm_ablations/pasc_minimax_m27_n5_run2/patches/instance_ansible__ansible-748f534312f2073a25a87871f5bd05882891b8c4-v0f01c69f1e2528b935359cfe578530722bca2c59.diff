@@ -1,0 +1,43 @@
+diff --git a/lib/ansible/module_utils/facts/system/pkg_mgr.py b/lib/ansible/module_utils/facts/system/pkg_mgr.py
+index bca283a8aa..9acdbb5aec 100644
+--- a/lib/ansible/module_utils/facts/system/pkg_mgr.py
++++ b/lib/ansible/module_utils/facts/system/pkg_mgr.py
+@@ -73,21 +73,24 @@ class PkgMgrFactCollector(BaseFactCollector):
+             return "atomic_container"
+ 
+         if collected_facts['ansible_distribution'] == 'Fedora':
+-            try:
+-                if int(collected_facts['ansible_distribution_major_version']) < 23:
+-                    if self._pkg_mgr_exists('yum'):
+-                        pkg_mgr_name = 'yum'
+-                elif int(collected_facts['ansible_distribution_major_version']) >= 39:
+-                    # /usr/bin/dnf is planned to be a symlink to /usr/bin/dnf5
+-                    if self._pkg_mgr_exists('dnf'):
+-                        pkg_mgr_name = 'dnf5'
++            # On Fedora, determine pkg_mgr based on what /usr/bin/dnf or /usr/bin/microdnf
++            # actually point to. Use os.path.realpath to resolve symlinks.
++            if os.path.exists('/usr/bin/dnf'):
++                # Check realpath of /usr/bin/dnf to determine if it's dnf5
++                if os.path.realpath('/usr/bin/dnf') == '/usr/bin/dnf5':
++                    return 'dnf5'
+                 else:
+-                    if self._pkg_mgr_exists('dnf'):
+-                        pkg_mgr_name = 'dnf'
+-            except ValueError:
+-                # If there's some new magical Fedora version in the future,
+-                # just default to dnf
+-                pkg_mgr_name = 'dnf'
++                    return 'dnf'
++            elif os.path.exists('/usr/bin/microdnf'):
++                # /usr/bin/dnf doesn't exist, check microdnf
++                if os.path.realpath('/usr/bin/microdnf') == '/usr/bin/dnf5':
++                    return 'dnf5'
++                else:
++                    return 'dnf'
++            else:
++                # Neither /usr/bin/dnf nor /usr/bin/microdnf exist.
++                # Don't override with secondary binaries like dnf-3 or dnf5
++                return 'unknown'
+         elif collected_facts['ansible_distribution'] == 'Amazon':
+             try:
+                 if int(collected_facts['ansible_distribution_major_version']) < 2022:

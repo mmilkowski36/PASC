@@ -1,0 +1,61 @@
+diff --git a/openlibrary/core/imports.py b/openlibrary/core/imports.py
+index fc96a03fc..d49ef8627 100644
+--- a/openlibrary/core/imports.py
++++ b/openlibrary/core/imports.py
+@@ -1,7 +1,7 @@
+ """Interface to import queue.
+ """
+ from collections import defaultdict
+-from typing import Any
++from typing import Any, Iterable
+ 
+ import logging
+ import datetime
+@@ -19,6 +19,9 @@ from openlibrary.core import cache
+ logger = logging.getLogger("openlibrary.imports")
+ 
+ 
++STAGED_SOURCES = ('amazon', 'idb')
++
++
+ class Batch(web.storage):
+     @staticmethod
+     def find(name, create=False):
+@@ -119,6 +122,37 @@ class ImportItem(web.storage):
+         if result:
+             return ImportItem(result[0])
+ 
++    @staticmethod
++    def find_staged_or_pending(
++        identifiers: list[str], sources: Iterable[str] = STAGED_SOURCES
++    ):
++        """
++        Find staged or pending import items for given identifiers and sources.
++
++        Generates ia_id values by combining each source and identifier in the
++        form {source}:{identifier}, then queries the import_item table for
++        matching rows with status 'staged' or 'pending'.
++
++        Args:
++            identifiers: List of identifier strings (e.g., ISBNs).
++            sources: Iterable of source tags (defaults to STAGED_SOURCES).
++
++        Returns:
++            ResultSet containing all matching rows from import_item table.
++        """
++        ia_ids = [
++            f"{source}:{identifier}"
++            for source in sources
++            for identifier in identifiers
++        ]
++        if not ia_ids:
++            return db.where("import_item", status="staged")  # Empty result
++        return db.query(
++            "SELECT * FROM import_item WHERE ia_id IN $ia_ids AND status IN ($staged, $pending)",
++            vars={"ia_ids": ia_ids, "staged": "staged", "pending": "pending"},
++        )
++
++
+     def set_status(self, status, error=None, ol_key=None):
+         id_ = self.ia_id or f"{self.batch_id}:{self.id}"
+         logger.info("set-status %s - %s %s %s", id_, status, error, ol_key)

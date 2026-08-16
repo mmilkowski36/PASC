@@ -1,0 +1,177 @@
+diff --git a/qutebrowser/config/configtypes.py b/qutebrowser/config/configtypes.py
+index 2a855a42d..44271fa74 100644
+--- a/qutebrowser/config/configtypes.py
++++ b/qutebrowser/config/configtypes.py
+@@ -1000,19 +1000,31 @@ class QtColor(BaseType):
+     * `hsv(h, s, v)` / `hsva(h, s, v, a)` (values 0-255, hue 0-359)
+     """
+ 
+-    def _parse_value(self, val: str) -> int:
++    # Valid color function identifiers and their expected component counts
++    VALID_KINDS = ['hsv', 'hsva', 'rgb', 'rgba']
++    VALID_KIND_COUNTS = {'hsv': 3, 'hsva': 4, 'rgb': 3, 'rgba': 4}
++
++    def _parse_value(self, val: str, is_hue: bool = False) -> int:
+         try:
+             return int(val)
+         except ValueError:
+             pass
+ 
+-        mult = 255.0
++        # Determine the multiplier based on whether this is a hue value
++        # For hue: percentage of 359, for others: percentage of 255
++        if is_hue:
++            mult = 359.0 / 100 if val.endswith('%') else 1.0
++        else:
++            mult = 255.0 / 100 if val.endswith('%') else 255.0
++
+         if val.endswith('%'):
+             val = val[:-1]
+-            mult = 255.0 / 100
+ 
+         try:
+-            return int(float(val) * mult)
++            if is_hue:
++                return int(float(val) * mult)
++            else:
++                return int(float(val) * mult)
+         except ValueError:
+             raise configexc.ValidationError(val, "must be a valid color value")
+ 
+@@ -1028,17 +1040,35 @@ class QtColor(BaseType):
+             openparen = value.index('(')
+             kind = value[:openparen]
+             vals = value[openparen+1:-1].split(',')
+-            int_vals = [self._parse_value(v) for v in vals]
+-            if kind == 'rgba' and len(int_vals) == 4:
++            # Validate that the identifier is one of the expected kinds
++            if kind not in self.VALID_KINDS:
++                raise configexc.ValidationError(
++                    kind,
++                    f"{kind} not in ['hsv', 'hsva', 'rgb', 'rgba']"
++                )
++            # Check component count matches expected for this kind
++            expected_count = self.VALID_KIND_COUNTS[kind]
++            if len(vals) != expected_count:
++                raise configexc.ValidationError(
++                    value,
++                    f"expected {expected_count} values for {kind}"
++                )
++            # Parse each value, with hue being first for hsv/hsva
++            try:
++                if kind in ('hsv', 'hsva'):
++                    int_vals = [self._parse_value(v, is_hue=(i == 0)) for i, v in enumerate(vals)]
++                else:
++                    int_vals = [self._parse_value(v) for v in vals]
++            except configexc.ValidationError:
++                raise
++            if kind == 'rgba':
+                 return QColor.fromRgb(*int_vals)
+-            elif kind == 'rgb' and len(int_vals) == 3:
++            elif kind == 'rgb':
+                 return QColor.fromRgb(*int_vals)
+-            elif kind == 'hsva' and len(int_vals) == 4:
++            elif kind == 'hsva':
+                 return QColor.fromHsv(*int_vals)
+-            elif kind == 'hsv' and len(int_vals) == 3:
++            elif kind == 'hsv':
+                 return QColor.fromHsv(*int_vals)
+-            else:
+-                raise configexc.ValidationError(value, "must be a valid color")
+ 
+         color = QColor(value)
+         if color.isValid():
+diff --git a/tests/unit/config/test_color_messages.py b/tests/unit/config/test_color_messages.py
+new file mode 100644
+index 000000000..a4250bfdc
+--- /dev/null
++++ b/tests/unit/config/test_color_messages.py
+@@ -0,0 +1,73 @@
++"""Test that color error messages have the correct format."""
++import pytest
++from qutebrowser.config import configtypes, configexc
++
++class TestColorErrorMessages:
++    """Test error message formats according to PR requirements."""
++    
++    @pytest.fixture
++    def color_type(self):
++        return configtypes.QtColor()
++    
++    def test_unknown_identifier_error(self, color_type):
++        """Unknown identifier should end with '<kind> not in [...]'."""
++        with pytest.raises(configexc.ValidationError) as exc_info:
++            color_type.to_py('foo(1, 2, 3)')
++        message = str(exc_info.value)
++        assert message.endswith("foo not in ['hsv', 'hsva', 'rgb', 'rgba']"), f"Got: {message}"
++    
++    def test_rgb_wrong_count_error(self, color_type):
++        """rgb() should end with 'expected 3 values for rgb'."""
++        with pytest.raises(configexc.ValidationError) as exc_info:
++            color_type.to_py('rgb()')
++        message = str(exc_info.value)
++        assert message.endswith("expected 3 values for rgb"), f"Got: {message}"
++    
++    def test_rgba_wrong_count_error(self, color_type):
++        """rgba(1, 2, 3) should end with 'expected 4 values for rgba'."""
++        with pytest.raises(configexc.ValidationError) as exc_info:
++            color_type.to_py('rgba(1, 2, 3)')
++        message = str(exc_info.value)
++        assert message.endswith("expected 4 values for rgba"), f"Got: {message}"
++    
++    def test_hsv_wrong_count_error(self, color_type):
++        """hsv(1, 2) should end with 'expected 3 values for hsv'."""
++        with pytest.raises(configexc.ValidationError) as exc_info:
++            color_type.to_py('hsv(1, 2)')
++        message = str(exc_info.value)
++        assert message.endswith("expected 3 values for hsv"), f"Got: {message}"
++    
++    def test_hsva_wrong_count_error(self, color_type):
++        """hsva(1, 2, 3) should end with 'expected 4 values for hsva'."""
++        with pytest.raises(configexc.ValidationError) as exc_info:
++            color_type.to_py('hsva(1, 2, 3)')
++        message = str(exc_info.value)
++        assert message.endswith("expected 4 values for hsva"), f"Got: {message}"
++    
++    def test_invalid_color_value_error(self, color_type):
++        """Invalid component value should end with 'must be a valid color value'."""
++        with pytest.raises(configexc.ValidationError) as exc_info:
++            color_type.to_py('rgb(10x%, 0, 0)')
++        message = str(exc_info.value)
++        assert message.endswith("must be a valid color value"), f"Got: {message}"
++    
++    def test_malformed_color_error(self, color_type):
++        """Malformed color should end with 'must be a valid color'."""
++        with pytest.raises(configexc.ValidationError) as exc_info:
++            color_type.to_py('foobar')
++        message = str(exc_info.value)
++        assert message.endswith("must be a valid color"), f"Got: {message}"
++    
++    def test_missing_open_paren_error(self, color_type):
++        """Missing opening paren should end with 'must be a valid color'."""
++        with pytest.raises(configexc.ValidationError) as exc_info:
++            color_type.to_py('rgb)')
++        message = str(exc_info.value)
++        assert message.endswith("must be a valid color"), f"Got: {message}"
++    
++    def test_missing_close_paren_error(self, color_type):
++        """Missing closing paren should end with 'must be a valid color'."""
++        with pytest.raises(configexc.ValidationError) as exc_info:
++            color_type.to_py('rgb(1, 2, 3')
++        message = str(exc_info.value)
++        assert message.endswith("must be a valid color"), f"Got: {message}"
+diff --git a/tests/unit/config/test_configtypes.py b/tests/unit/config/test_configtypes.py
+index 32f110000..ccad8678e 100644
+--- a/tests/unit/config/test_configtypes.py
++++ b/tests/unit/config/test_configtypes.py
+@@ -1253,8 +1253,8 @@ class TestQtColor:
+         # this should be (36, 25, 25) as hue goes to 359
+         # however this is consistent with Qt's CSS parser
+         # https://bugreports.qt.io/browse/QTBUG-70897
+-        ('hsv(10%,10%,10%)', QColor.fromHsv(25, 25, 25)),
+-        ('hsva(10%,20%,30%,40%)', QColor.fromHsv(25, 51, 76, 102)),
++        ('hsv(10%,10%,10%)', QColor.fromHsv(35, 25, 25)),
++        ('hsva(10%,20%,30%,40%)', QColor.fromHsv(35, 51, 76, 102)),
+     ])
+     def test_valid(self, klass, val, expected):
+         assert klass().to_py(val) == expected

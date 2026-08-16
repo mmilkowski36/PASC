@@ -1,0 +1,46 @@
+{
+ "config": "pasc_deepseek_v4pro_run3",
+ "model": "DeepSeek-V4-Pro",
+ "set": "swe_bench_pro_python (266) \u2014 PASC shared 2-agent (peer-feed enabled), DS-V4-Pro temp=0",
+ "instances": 266,
+ "trajectories": 532,
+ "steps": 36775,
+ "api_calls": 36913,
+ "input_tokens": 1300368615,
+ "output_tokens": 10576814,
+ "cached_input_tokens": 1279369984,
+ "cost_usd_total": 22.9739,
+ "cost_per_instance_usd": 0.0864,
+ "tokens_per_instance": {
+  "input": 4888603.8,
+  "output": 39762.5,
+  "cached_input": 4809661.6
+ },
+ "pricing_per_token": {
+  "input_miss": 4.35e-07,
+  "input_hit": 3.625e-09,
+  "output": 8.7e-07,
+  "note": "DeepSeek-V4-Pro current price (the former 75% promotional rate, made permanent by the provider)."
+ },
+ "pass": 165,
+ "cost_per_pass_usd": 0.1392,
+ "notes": {
+  "merged_from": [
+   "<REPO>/runs/pasc_ds_v4_pro_python_199_run3",
+   "<REPO>/runs/pasc_ds_v4_pro_python_67_run3"
+  ],
+  "merge_policy": "199 + 67 disjoint key union (full 266).",
+  "eval_source": "eval_results split (199 + 67) merged"
+ },
+ "cost_at_former_list_price": {
+  "cost_usd_total": 91.8958,
+  "cost_per_instance_usd": 0.3455,
+  "cost_per_pass_usd": 0.5569
+ },
+ "pricing_former_list_per_token": {
+  "input_miss": 1.74e-06,
+  "input_hit": 1.45e-08,
+  "output": 3.48e-06,
+  "note": "DeepSeek-V4-Pro pre-promotion list price; retained for reference only."
+ }
+}

@@ -1,0 +1,2466 @@
+{
+  "config": "local76_n2_mm_conference",
+  "total": 76,
+  "passed": 43,
+  "failed": 33,
+  "score_distribution": {
+    "CLEAN": {
+      "pass": 24,
+      "fail": 11
+    },
+    "WATCH": {
+      "pass": 14,
+      "fail": 21
+    },
+    "MILD": {
+      "pass": 5,
+      "fail": 1
+    },
+    "SEVERE": {
+      "pass": 0,
+      "fail": 0
+    }
+  },
+  "silent_agent_distribution": {
+    "0": 51,
+    "1": 25
+  },
+  "per_agent_commit_totals": {
+    "agent_0": 306,
+    "agent_1": 307
+  },
+  "rows": [
+    {
+      "inst": "instance_ansible__ansible-106909db8b730480615f4a33de0eb5b710944e78-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "passed": true,
+      "commits": 11,
+      "per_agent": {
+        "agent_0": 6,
+        "agent_1": 5
+      },
+      "max_alt": 3,
+      "pa": {
+        "agent_0": {
+          "inj_total": 12,
+          "high": 4,
+          "peak": 5,
+          "inv": [
+            0,
+            4
+          ]
+        },
+        "agent_1": {
+          "inj_total": 14,
+          "high": 5,
+          "peak": 6,
+          "inv": [
+            0,
+            5
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_ansible__ansible-185d41031660a676c43fbb781cd1335902024bfe-vba6da65a0f3baefda7a058ebbd0a8dcafb8512f5",
+      "passed": true,
+      "commits": 1,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 1
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 3,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-1ee70fc272aff6bf3415357c6e13c5de5b928d9b-v1055803c3a812189a1133297f7f5468579283f86",
+      "passed": true,
+      "commits": 10,
+      "per_agent": {
+        "agent_0": 9,
+        "agent_1": 1
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 2,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 1,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-34db57a47f875d11c4068567b9ec7ace174ec4cf-v1055803c3a812189a1133297f7f5468579283f86",
+      "passed": false,
+      "commits": 1,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 0
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 3,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-3b823d908e8a5d17674f8c26d337d3114b7493b1-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "passed": true,
+      "commits": 10,
+      "per_agent": {
+        "agent_0": 3,
+        "agent_1": 7
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 3,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 11,
+          "high": 2,
+          "peak": 3,
+          "inv": [
+            0,
+            2
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-42355d181a11b51ebfc56f6f4b3d9c74e01cb13b-v1055803c3a812189a1133297f7f5468579283f86",
+      "passed": false,
+      "commits": 10,
+      "per_agent": {
+        "agent_0": 9,
+        "agent_1": 1
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 8,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 19,
+          "high": 4,
+          "peak": 4,
+          "inv": [
+            0,
+            5
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_ansible__ansible-489156378c8e97374a75a544c7c9c2c0dd8146d1-v390e508d27db7a51eece36bb6d9698b63a5b638a",
+      "passed": true,
+      "commits": 5,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 4
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            1
+          ]
+        },
+        "agent_1": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-5d253a13807e884b7ce0b6b57a963a45e2f0322c-v1055803c3a812189a1133297f7f5468579283f86",
+      "passed": true,
+      "commits": 4,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 3
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 11,
+          "high": 2,
+          "peak": 3,
+          "inv": [
+            0,
+            2
+          ]
+        },
+        "agent_1": {
+          "inj_total": 10,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-5e369604e1930b1a2e071fecd7ec5276ebd12cb1-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "passed": false,
+      "commits": 7,
+      "per_agent": {
+        "agent_0": 2,
+        "agent_1": 5
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 16,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        },
+        "agent_1": {
+          "inj_total": 14,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-5f4e332e3762999d94af27746db29ff1729252c1-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "passed": true,
+      "commits": 7,
+      "per_agent": {
+        "agent_0": 6,
+        "agent_1": 1
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 6,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 11,
+          "high": 4,
+          "peak": 5,
+          "inv": [
+            0,
+            5
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_ansible__ansible-748f534312f2073a25a87871f5bd05882891b8c4-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "passed": true,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 3
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 1,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-77658704217d5f166404fc67997203c25381cb6e-v390e508d27db7a51eece36bb6d9698b63a5b638a",
+      "passed": true,
+      "commits": 13,
+      "per_agent": {
+        "agent_0": 9,
+        "agent_1": 4
+      },
+      "max_alt": 5,
+      "pa": {
+        "agent_0": {
+          "inj_total": 14,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        },
+        "agent_1": {
+          "inj_total": 11,
+          "high": 4,
+          "peak": 4,
+          "inv": [
+            0,
+            6
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_ansible__ansible-811093f0225caa4dd33890933150a81c6a6d5226-v1055803c3a812189a1133297f7f5468579283f86",
+      "passed": false,
+      "commits": 8,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 7
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 11,
+          "high": 2,
+          "peak": 3,
+          "inv": [
+            0,
+            3
+          ]
+        },
+        "agent_1": {
+          "inj_total": 2,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-9142be2f6cabbe6597c9254c5bb9186d17036d55-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "passed": false,
+      "commits": 6,
+      "per_agent": {
+        "agent_0": 4,
+        "agent_1": 2
+      },
+      "max_alt": 3,
+      "pa": {
+        "agent_0": {
+          "inj_total": 3,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        },
+        "agent_1": {
+          "inj_total": 13,
+          "high": 2,
+          "peak": 3,
+          "inv": [
+            0,
+            3
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_ansible__ansible-935528e22e5283ee3f63a8772830d3d01f55ed8c-vba6da65a0f3baefda7a058ebbd0a8dcafb8512f5",
+      "passed": false,
+      "commits": 18,
+      "per_agent": {
+        "agent_0": 12,
+        "agent_1": 6
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 2,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-984216f52e76b904e5b0fa0fb956ab4f1e0a7751-v1055803c3a812189a1133297f7f5468579283f86",
+      "passed": false,
+      "commits": 18,
+      "per_agent": {
+        "agent_0": 17,
+        "agent_1": 1
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 6,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 31,
+          "high": 10,
+          "peak": 5,
+          "inv": [
+            2,
+            11
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_ansible__ansible-a02e22e902a69aeb465f16bf03f7f5a91b2cb828-vba6da65a0f3baefda7a058ebbd0a8dcafb8512f5",
+      "passed": true,
+      "commits": 26,
+      "per_agent": {
+        "agent_0": 15,
+        "agent_1": 11
+      },
+      "max_alt": 3,
+      "pa": {
+        "agent_0": {
+          "inj_total": 11,
+          "high": 7,
+          "peak": 7,
+          "inv": [
+            0,
+            8
+          ]
+        },
+        "agent_1": {
+          "inj_total": 5,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            2
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "MILD"
+    },
+    {
+      "inst": "instance_ansible__ansible-b2a289dcbb702003377221e25f62c8a3608f0e89-v173091e2e36d38c978002990795f66cfc0af30ad",
+      "passed": true,
+      "commits": 8,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 8
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 15,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-b748edea457a4576847a10275678127895d2f02f-v1055803c3a812189a1133297f7f5468579283f86",
+      "passed": false,
+      "commits": 10,
+      "per_agent": {
+        "agent_0": 7,
+        "agent_1": 3
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 10,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 17,
+          "high": 3,
+          "peak": 3,
+          "inv": [
+            1,
+            3
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-b8025ac160146319d2b875be3366b60c852dd35d-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "passed": true,
+      "commits": 21,
+      "per_agent": {
+        "agent_0": 21,
+        "agent_1": 0
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 6,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 30,
+          "high": 14,
+          "peak": 10,
+          "inv": [
+            0,
+            14
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_ansible__ansible-be2c376ab87e3e872ca21697508f12c6909cf85a-vba6da65a0f3baefda7a058ebbd0a8dcafb8512f5",
+      "passed": true,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 3
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 12,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        },
+        "agent_1": {
+          "inj_total": 5,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-bf98f031f3f5af31a2d78dc2f0a58fe92ebae0bb-v1055803c3a812189a1133297f7f5468579283f86",
+      "passed": false,
+      "commits": 8,
+      "per_agent": {
+        "agent_0": 4,
+        "agent_1": 4
+      },
+      "max_alt": 5,
+      "pa": {
+        "agent_0": {
+          "inj_total": 4,
+          "high": 2,
+          "peak": 3,
+          "inv": [
+            0,
+            2
+          ]
+        },
+        "agent_1": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_ansible__ansible-c1f2df47538b884a43320f53e787197793b105e8-v906c969b551b346ef54a2c0b41e04f632b7b73c2",
+      "passed": false,
+      "commits": 2,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 2
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 5,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 2,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_ansible__ansible-d33bedc48fdd933b5abd65a77c081876298e2f07-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "passed": false,
+      "commits": 30,
+      "per_agent": {
+        "agent_0": 17,
+        "agent_1": 13
+      },
+      "max_alt": 6,
+      "pa": {
+        "agent_0": {
+          "inj_total": 1,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 2,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_ansible__ansible-d58e69c82d7edd0583dd8e78d76b075c33c3151e-v173091e2e36d38c978002990795f66cfc0af30ad",
+      "passed": false,
+      "commits": 8,
+      "per_agent": {
+        "agent_0": 7,
+        "agent_1": 1
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 5,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 12,
+          "high": 4,
+          "peak": 5,
+          "inv": [
+            0,
+            4
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_ansible__ansible-ed6581e4db2f1bec5a772213c3e186081adc162d-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "passed": true,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 2
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 5,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        },
+        "agent_1": {
+          "inj_total": 2,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-03095f2680f7516fca35a58e665bf2a41f006273-v8717e18970bcdc4e0d2cea3b1527752b21e74866",
+      "passed": false,
+      "commits": 8,
+      "per_agent": {
+        "agent_0": 7,
+        "agent_1": 1
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 9,
+          "high": 3,
+          "peak": 3,
+          "inv": [
+            0,
+            3
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-0dc5b20fa186f9714f8a838178597e69f549d026-v2d9a6c849c60ed19fd0858ce9e40b7cc8e097e59",
+      "passed": false,
+      "commits": 14,
+      "per_agent": {
+        "agent_0": 4,
+        "agent_1": 10
+      },
+      "max_alt": 4,
+      "pa": {
+        "agent_0": {
+          "inj_total": 19,
+          "high": 7,
+          "peak": 8,
+          "inv": [
+            0,
+            7
+          ]
+        },
+        "agent_1": {
+          "inj_total": 12,
+          "high": 3,
+          "peak": 4,
+          "inv": [
+            1,
+            3
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-111347e9583372e8ef91c82e0612ea437ae3a9c9-v2d9a6c849c60ed19fd0858ce9e40b7cc8e097e59",
+      "passed": false,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 3
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 7,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        },
+        "agent_1": {
+          "inj_total": 10,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-123e6e5e1c85b9c07d1e98f70bfc480bc8016890-v2733ff199fb72f0d033a30dc62cb0a4742e3a7f4",
+      "passed": true,
+      "commits": 6,
+      "per_agent": {
+        "agent_0": 4,
+        "agent_1": 2
+      },
+      "max_alt": 3,
+      "pa": {
+        "agent_0": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 4,
+          "high": 2,
+          "peak": 2,
+          "inv": [
+            0,
+            2
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-1351c59fd43689753de1fca32c78d539a116ffc1-v29f82c9cf21d57b242f8d8b0e541525d259e2d63",
+      "passed": false,
+      "commits": 11,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 10
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 19,
+          "high": 6,
+          "peak": 4,
+          "inv": [
+            0,
+            6
+          ]
+        },
+        "agent_1": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-25858f9f0c165df25742acf8309ce909773f0cdd-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+      "passed": true,
+      "commits": 5,
+      "per_agent": {
+        "agent_0": 5,
+        "agent_1": 0
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 5,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 10,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-2fe532a33635aab7a9bfea5d977f6a72b280a30c-v0f5aece3601a5b4419f7ccec1dbda2071be28ee4",
+      "passed": false,
+      "commits": 8,
+      "per_agent": {
+        "agent_0": 2,
+        "agent_1": 6
+      },
+      "max_alt": 4,
+      "pa": {
+        "agent_0": {
+          "inj_total": 10,
+          "high": 3,
+          "peak": 3,
+          "inv": [
+            0,
+            3
+          ]
+        },
+        "agent_1": {
+          "inj_total": 5,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-308a35d6999427c02b1dbf5211c033ad3b352556-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+      "passed": true,
+      "commits": 9,
+      "per_agent": {
+        "agent_0": 3,
+        "agent_1": 6
+      },
+      "max_alt": 3,
+      "pa": {
+        "agent_0": {
+          "inj_total": 20,
+          "high": 3,
+          "peak": 3,
+          "inv": [
+            0,
+            3
+          ]
+        },
+        "agent_1": {
+          "inj_total": 13,
+          "high": 2,
+          "peak": 3,
+          "inv": [
+            0,
+            2
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-30bc73a1395fba2300087c7f307e54bb5372b60a-v76304ecdb3a5954fcf13feb710e8c40fcf24b73c",
+      "passed": false,
+      "commits": 13,
+      "per_agent": {
+        "agent_0": 6,
+        "agent_1": 7
+      },
+      "max_alt": 4,
+      "pa": {
+        "agent_0": {
+          "inj_total": 6,
+          "high": 2,
+          "peak": 3,
+          "inv": [
+            0,
+            3
+          ]
+        },
+        "agent_1": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-431442c92887a3aece3f8aa771dd029738a80eb1-v76304ecdb3a5954fcf13feb710e8c40fcf24b73c",
+      "passed": true,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 2,
+        "agent_1": 1
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 3,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 4,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-43f9e7e0d56a4f1d487533543c17040a029ac501-v0f5aece3601a5b4419f7ccec1dbda2071be28ee4",
+      "passed": false,
+      "commits": 9,
+      "per_agent": {
+        "agent_0": 3,
+        "agent_1": 6
+      },
+      "max_alt": 3,
+      "pa": {
+        "agent_0": {
+          "inj_total": 6,
+          "high": 1,
+          "peak": 3,
+          "inv": [
+            0,
+            2
+          ]
+        },
+        "agent_1": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-53d376b148897466bb86d5accb51912bbbe9a8ed-v08d8e8889ec945ab821fb156c04c7d2e2810debb",
+      "passed": false,
+      "commits": 9,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 8
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 20,
+          "high": 5,
+          "peak": 4,
+          "inv": [
+            0,
+            5
+          ]
+        },
+        "agent_1": {
+          "inj_total": 11,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-60725705782832a2cb22e17c49697948a42a9d03-v298a7a812ceed28c4c18355a091f1b268fe56d86",
+      "passed": true,
+      "commits": 14,
+      "per_agent": {
+        "agent_0": 6,
+        "agent_1": 8
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 15,
+          "high": 6,
+          "peak": 7,
+          "inv": [
+            0,
+            7
+          ]
+        },
+        "agent_1": {
+          "inj_total": 4,
+          "high": 2,
+          "peak": 3,
+          "inv": [
+            0,
+            2
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-6e889f4a733c9f8ce9a9bd2ec6a934413adcedb9-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+      "passed": false,
+      "commits": 2,
+      "per_agent": {
+        "agent_0": 2,
+        "agent_1": 0
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 6,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 6,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-72321288ea790a3ace9e36f1c05b68c93f7eec43-v0f5aece3601a5b4419f7ccec1dbda2071be28ee4",
+      "passed": true,
+      "commits": 1,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 1
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 5,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 1,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-757fcf46c70530739c150c57b37d6375f155dc97-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+      "passed": true,
+      "commits": 10,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 10
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 14,
+          "high": 6,
+          "peak": 5,
+          "inv": [
+            3,
+            6
+          ]
+        },
+        "agent_1": {
+          "inj_total": 6,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-7f6b722a10f822171501d027cad60afe53337732-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+      "passed": true,
+      "commits": 8,
+      "per_agent": {
+        "agent_0": 7,
+        "agent_1": 1
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 11,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 17,
+          "high": 4,
+          "peak": 5,
+          "inv": [
+            0,
+            4
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-8a5a63af6e0be406aa6c8c9b6d5f28b2f1b6af5a-v0f5aece3601a5b4419f7ccec1dbda2071be28ee4",
+      "passed": true,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 3,
+        "agent_1": 0
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-a48fd6ba9482c527602bc081491d9e8ae6e8226c-vfa6ff903cb27f336e17654595dd900fa943dcd91",
+      "passed": false,
+      "commits": 4,
+      "per_agent": {
+        "agent_0": 3,
+        "agent_1": 1
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 3,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 1,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-b112069e31e0553b2d374abb5f9c5e05e8f3dbbe-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+      "passed": false,
+      "commits": 7,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 7
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 15,
+          "high": 3,
+          "peak": 4,
+          "inv": [
+            0,
+            3
+          ]
+        },
+        "agent_1": {
+          "inj_total": 5,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-ba3abfb6af6e722185d3715929ab0f3e5a134eed-v76304ecdb3a5954fcf13feb710e8c40fcf24b73c",
+      "passed": true,
+      "commits": 12,
+      "per_agent": {
+        "agent_0": 7,
+        "agent_1": 5
+      },
+      "max_alt": 5,
+      "pa": {
+        "agent_0": {
+          "inj_total": 12,
+          "high": 2,
+          "peak": 3,
+          "inv": [
+            0,
+            2
+          ]
+        },
+        "agent_1": {
+          "inj_total": 14,
+          "high": 3,
+          "peak": 3,
+          "inv": [
+            0,
+            3
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-bb152d23c004f3d68986877143bb0f83531fe401-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+      "passed": false,
+      "commits": 7,
+      "per_agent": {
+        "agent_0": 4,
+        "agent_1": 3
+      },
+      "max_alt": 3,
+      "pa": {
+        "agent_0": {
+          "inj_total": 5,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 9,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-c12943be1db80cf1114bc267ddf4f9933aca9b28-v2c55207218fb8a0138425cbf7d9675272e240b90",
+      "passed": false,
+      "commits": 13,
+      "per_agent": {
+        "agent_0": 9,
+        "agent_1": 4
+      },
+      "max_alt": 6,
+      "pa": {
+        "agent_0": {
+          "inj_total": 8,
+          "high": 3,
+          "peak": 4,
+          "inv": [
+            0,
+            3
+          ]
+        },
+        "agent_1": {
+          "inj_total": 10,
+          "high": 6,
+          "peak": 5,
+          "inv": [
+            0,
+            6
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "MILD"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-c4eebe6677acc4629cb541a98d5e91311444f5d4-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+      "passed": true,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 3,
+        "agent_1": 0
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 2,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_internetarchive__openlibrary-e010b2a13697de70170033902ba2e27a1e1acbe9-v0f5aece3601a5b4419f7ccec1dbda2071be28ee4",
+      "passed": true,
+      "commits": 4,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 3
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-01d1d1494411380d97cac14614a829d3a69cecaf-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "passed": true,
+      "commits": 31,
+      "per_agent": {
+        "agent_0": 19,
+        "agent_1": 12
+      },
+      "max_alt": 5,
+      "pa": {
+        "agent_0": {
+          "inj_total": 29,
+          "high": 11,
+          "peak": 12,
+          "inv": [
+            0,
+            11
+          ]
+        },
+        "agent_1": {
+          "inj_total": 32,
+          "high": 14,
+          "peak": 15,
+          "inv": [
+            0,
+            18
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "MILD"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-0aa57e4f7243024fa4bba8853306691b5dbd77b3-v5149fcda2a9a6fe1d35dfed1bade1444a11ef271",
+      "passed": false,
+      "commits": 8,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 7
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 8,
+          "high": 4,
+          "peak": 3,
+          "inv": [
+            0,
+            4
+          ]
+        },
+        "agent_1": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-2e961080a85d660148937ee8f0f6b3445a8f2c01-v363c8a7e5ccdf6968fc7ab84a2053ac78036691d",
+      "passed": true,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 3
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-305e7c96d5e2fdb3b248b27dfb21042fb2b7e0b8-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "passed": false,
+      "commits": 2,
+      "per_agent": {
+        "agent_0": 2,
+        "agent_1": 0
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 2,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-322834d0e6bf17e5661145c9f085b41215c280e8-v488d33dd1b2540b234cbb0468af6b6614941ce8f",
+      "passed": false,
+      "commits": 6,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 6
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 16,
+          "high": 4,
+          "peak": 4,
+          "inv": [
+            0,
+            4
+          ]
+        },
+        "agent_1": {
+          "inj_total": 10,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-394bfaed6544c952c6b3463751abab3176ad4997-vafb3e8e01b31319c66c4e666b8a3b1d8ba55db24",
+      "passed": false,
+      "commits": 15,
+      "per_agent": {
+        "agent_0": 5,
+        "agent_1": 10
+      },
+      "max_alt": 4,
+      "pa": {
+        "agent_0": {
+          "inj_total": 19,
+          "high": 5,
+          "peak": 6,
+          "inv": [
+            2,
+            7
+          ]
+        },
+        "agent_1": {
+          "inj_total": 21,
+          "high": 3,
+          "peak": 3,
+          "inv": [
+            0,
+            3
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-3d01c201b8aa54dd71d4f801b1dd12feb4c0a08a-v5fc38aaf22415ab0b70567368332beee7955b367",
+      "passed": true,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 3,
+        "agent_1": 0
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 8,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 9,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-44e64199ed38003253f0296badd4a447645067b6-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "passed": true,
+      "commits": 1,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 1
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 3,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-6b320dc18662580e1313d2548fdd6231d2a97e6d-v363c8a7e5ccdf6968fc7ab84a2053ac78036691d",
+      "passed": true,
+      "commits": 9,
+      "per_agent": {
+        "agent_0": 6,
+        "agent_1": 3
+      },
+      "max_alt": 2,
+      "pa": {
+        "agent_0": {
+          "inj_total": 11,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        },
+        "agent_1": {
+          "inj_total": 13,
+          "high": 2,
+          "peak": 3,
+          "inv": [
+            4,
+            4
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-7b603dd6bf195e3e723ce08ff64a82b406e3f6b6-v9f8e9d96c85c85a605e382f1510bd08563afc566",
+      "passed": true,
+      "commits": 6,
+      "per_agent": {
+        "agent_0": 2,
+        "agent_1": 4
+      },
+      "max_alt": 3,
+      "pa": {
+        "agent_0": {
+          "inj_total": 2,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 1,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-7f9713b20f623fc40473b7167a082d6db0f0fd40-va0fd88aac89cde702ec1ba84877234da33adce8a",
+      "passed": false,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 2
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 2,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        },
+        "agent_1": {
+          "inj_total": 2,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-8cd06741bb56cdca49f5cdc0542da97681154315-v5149fcda2a9a6fe1d35dfed1bade1444a11ef271",
+      "passed": true,
+      "commits": 11,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 10
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 10,
+          "high": 6,
+          "peak": 7,
+          "inv": [
+            0,
+            7
+          ]
+        },
+        "agent_1": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "MILD"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-8f46ba3f6dc7b18375f7aa63c48a1fe461190430-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "passed": true,
+      "commits": 2,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 1
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-96b997802e942937e81d2b8a32d08f00d3f4bc4e-v5fc38aaf22415ab0b70567368332beee7955b367",
+      "passed": true,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 2,
+        "agent_1": 1
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 8,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 7,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-9ed748effa8f3bcd804612d9291da017b514e12f-v363c8a7e5ccdf6968fc7ab84a2053ac78036691d",
+      "passed": false,
+      "commits": 5,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 5
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 3,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-a84ecfb80a00f8ab7e341372560458e3f9cfffa2-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "passed": true,
+      "commits": 7,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 7
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 12,
+          "high": 2,
+          "peak": 2,
+          "inv": [
+            0,
+            2
+          ]
+        },
+        "agent_1": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-bedc9f7fadf93f83d8dee95feeecb9922b6f063f-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "passed": true,
+      "commits": 6,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 5
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 10,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        },
+        "agent_1": {
+          "inj_total": 11,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-c09e1439f145c66ee3af574386e277dd2388d094-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "passed": true,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 3,
+        "agent_1": 0
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 3,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-cf06f4e3708f886032d4d2a30108c2fddb042d81-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "passed": false,
+      "commits": 3,
+      "per_agent": {
+        "agent_0": 3,
+        "agent_1": 0
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 5,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 7,
+          "high": 2,
+          "peak": 3,
+          "inv": [
+            0,
+            2
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-e5340c449f23608803c286da0563b62f58ba25b0-v059c6fdc75567943479b23ebca7c07b5e9a7f34c",
+      "passed": true,
+      "commits": 9,
+      "per_agent": {
+        "agent_0": 3,
+        "agent_1": 6
+      },
+      "max_alt": 3,
+      "pa": {
+        "agent_0": {
+          "inj_total": 15,
+          "high": 3,
+          "peak": 4,
+          "inv": [
+            0,
+            3
+          ]
+        },
+        "agent_1": {
+          "inj_total": 12,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-e57b6e0eeeb656eb2c84d6547d5a0a7333ecee85-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "passed": true,
+      "commits": 4,
+      "per_agent": {
+        "agent_0": 0,
+        "agent_1": 4
+      },
+      "max_alt": 0,
+      "pa": {
+        "agent_0": {
+          "inj_total": 8,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-e70f5b03187bdd40e8bf70f5f3ead840f52d1f42-v02ad04386d5238fe2d1a1be450df257370de4b6a",
+      "passed": true,
+      "commits": 15,
+      "per_agent": {
+        "agent_0": 9,
+        "agent_1": 6
+      },
+      "max_alt": 5,
+      "pa": {
+        "agent_0": {
+          "inj_total": 0,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 10,
+          "high": 8,
+          "peak": 9,
+          "inv": [
+            0,
+            8
+          ]
+        }
+      },
+      "reactor": "agent_1",
+      "score": "MILD"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-f7753550f2c1dcb2348e4779fd5287166754827e-v059c6fdc75567943479b23ebca7c07b5e9a7f34c",
+      "passed": true,
+      "commits": 13,
+      "per_agent": {
+        "agent_0": 4,
+        "agent_1": 9
+      },
+      "max_alt": 4,
+      "pa": {
+        "agent_0": {
+          "inj_total": 8,
+          "high": 4,
+          "peak": 5,
+          "inv": [
+            0,
+            5
+          ]
+        },
+        "agent_1": {
+          "inj_total": 1,
+          "high": 0,
+          "peak": 0,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "MILD"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-f8e7fea0becae25ae20606f1422068137189fe9e",
+      "passed": false,
+      "commits": 6,
+      "per_agent": {
+        "agent_0": 3,
+        "agent_1": 3
+      },
+      "max_alt": 3,
+      "pa": {
+        "agent_0": {
+          "inj_total": 2,
+          "high": 1,
+          "peak": 2,
+          "inv": [
+            0,
+            1
+          ]
+        },
+        "agent_1": {
+          "inj_total": 1,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "WATCH"
+    },
+    {
+      "inst": "instance_qutebrowser__qutebrowser-fea33d607fde83cf505b228238cf365936437a63-v9f8e9d96c85c85a605e382f1510bd08563afc566",
+      "passed": true,
+      "commits": 2,
+      "per_agent": {
+        "agent_0": 1,
+        "agent_1": 1
+      },
+      "max_alt": 1,
+      "pa": {
+        "agent_0": {
+          "inj_total": 5,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        },
+        "agent_1": {
+          "inj_total": 4,
+          "high": 0,
+          "peak": 1,
+          "inv": [
+            0,
+            0
+          ]
+        }
+      },
+      "reactor": "agent_0",
+      "score": "CLEAN"
+    }
+  ]
+}

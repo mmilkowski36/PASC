@@ -1,0 +1,148 @@
+diff --git a/openlibrary/plugins/importapi/code.py b/openlibrary/plugins/importapi/code.py
+index 2aec07635..0eac8240f 100644
+--- a/openlibrary/plugins/importapi/code.py
++++ b/openlibrary/plugins/importapi/code.py
+@@ -21,6 +21,11 @@ import re
+ 
+ from pydantic import ValidationError
+ 
++from openlibrary.plugins.upstream.utils import (
++    LanguageMultipleMatchError,
++    LanguageNoMatchError,
++    get_abbrev_from_full_lang_name,
++)
+ from openlibrary.plugins.importapi import (
+     import_edition_builder,
+     import_opds,
+@@ -338,6 +343,8 @@ class ia_importapi(importapi):
+         lccn = metadata.get('lccn')
+         subject = metadata.get('subject')
+         oclc = metadata.get('oclc-id')
++        imagecount = metadata.get('imagecount')
++        record_id = metadata.get('identifier', 'unknown')
+         d = {
+             'title': metadata.get('title', ''),
+             'authors': authors,
+@@ -348,14 +355,45 @@ class ia_importapi(importapi):
+             d['description'] = description
+         if isbn:
+             d['isbn'] = isbn
+-        if language and len(language) == 3:
+-            d['languages'] = [language]
++        if language:
++            if len(language) == 3:
++                d['languages'] = [language]
++            else:
++                # Try to convert full language name to 3-char code
++                try:
++                    lang_code = get_abbrev_from_full_lang_name(language)
++                    d['languages'] = [lang_code]
++                except LanguageNoMatchError:
++                    logger.warning(
++                        "No language match found for '%s' in record '%s'",
++                        language,
++                        record_id,
++                    )
++                except LanguageMultipleMatchError:
++                    logger.warning(
++                        "Multiple language matches found for '%s' in record '%s'",
++                        language,
++                        record_id,
++                    )
+         if lccn:
+             d['lccn'] = [lccn]
+         if subject:
+             d['subjects'] = subject
+         if oclc:
+             d['oclc'] = oclc
++        if imagecount:
++            try:
++                img_count = int(imagecount)
++                # Subtract 4 from imagecount to get number_of_pages
++                computed_pages = img_count - 4
++                # If result would be less than 1, use original imagecount
++                if computed_pages < 1:
++                    computed_pages = img_count
++                # Ensure number_of_pages is never negative or zero
++                if computed_pages >= 1:
++                    d['number_of_pages'] = computed_pages
++            except (ValueError, TypeError):
++                pass
+         return d
+ 
+     @staticmethod
+diff --git a/openlibrary/plugins/upstream/utils.py b/openlibrary/plugins/upstream/utils.py
+index 7d36f86d4..407f386a0 100644
+--- a/openlibrary/plugins/upstream/utils.py
++++ b/openlibrary/plugins/upstream/utils.py
+@@ -641,6 +641,70 @@ def strip_accents(s: str) -> str:
+         )
+ 
+ 
++class LanguageNoMatchError(Exception):
++    """Exception raised when no matching language is found for a given full language name."""
++    pass
++
++
++class LanguageMultipleMatchError(Exception):
++    """Exception raised when multiple languages match a given full language name."""
++    pass
++
++
++def get_abbrev_from_full_lang_name(input_lang_name: str, languages: Iterable | None = None) -> str:
++    """
++    Convert a full language name (e.g., "English") to its 3-character ISO 639-2/B code (e.g., "eng").
++    
++    :param input_lang_name: The full name of the language to look up
++    :param languages: Optional iterable of language objects. If not provided, uses get_languages()
++    :return: The 3-character language code
++    :raises LanguageNoMatchError: If no language matches the given name
++    :raises LanguageMultipleMatchError: If more than one language matches the given name
++    """
++    def normalize(s: str) -> str:
++        """Normalize language name by stripping accents, converting to lowercase, and trimming whitespace."""
++        return strip_accents(s).lower().strip()
++    
++    input_normalized = normalize(input_lang_name)
++    
++    if languages is None:
++        languages = get_languages().values()
++    
++    matches = []
++    
++    for lang in languages:
++        # Check canonical name
++        if normalize(lang.name) == input_normalized:
++            matches.append(lang)
++            continue
++        
++        # Check translated names (name_translated)
++        name_translated = lang.get('name_translated')
++        if name_translated:
++            for translated_names in name_translated.values():
++                for name in translated_names:
++                    if normalize(name) == input_normalized:
++                        matches.append(lang)
++                        break
++        
++        # Check alt_labels
++        alt_labels = lang.get('alt_labels')
++        if alt_labels:
++            for alt_label in alt_labels:
++                if normalize(alt_label) == input_normalized:
++                    matches.append(lang)
++                    break
++    
++    if len(matches) == 0:
++        raise LanguageNoMatchError(f"No language found matching '{input_lang_name}'")
++    
++    if len(matches) > 1:
++        raise LanguageMultipleMatchError(f"Multiple languages found matching '{input_lang_name}'")
++    
++    return matches[0].code
++
++
++
+ @functools.cache
+ def get_languages():
+     keys = web.ctx.site.things({"type": "/type/language", "limit": 1000})

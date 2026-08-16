@@ -1,0 +1,73 @@
+diff --git a/lib/ansible/module_utils/urls.py b/lib/ansible/module_utils/urls.py
+index c90f0b78fd..40ab3454ce 100644
+--- a/lib/ansible/module_utils/urls.py
++++ b/lib/ansible/module_utils/urls.py
+@@ -33,6 +33,7 @@ import base64
+ import email.mime.application
+ import email.mime.multipart
+ import email.mime.nonmultipart
++import email.encoders
+ import email.parser
+ import email.policy
+ import email.utils
+@@ -1004,6 +1005,25 @@ def open_url(url, data=None, headers=None, method=None, use_proxy=True,
+                           unredirected_headers=unredirected_headers, decompress=decompress, ciphers=ciphers, use_netrc=use_netrc)
+ 
+ 
++
++def set_multipart_encoding(encoding='base64'):
++    """Returns an encoder function for multipart data based on encoding type.
++
++    :arg encoding: A string specifying the encoding type. Supported values are
++        'base64' (default) and '7or8bit'.
++    :returns: A reference to the corresponding encoder function from the
++        email.encoders library.
++    :raises ValueError: If an unsupported encoding type is specified.
++    """
++    if encoding == 'base64':
++        return email.encoders.encode_base64
++    elif encoding == '7or8bit':
++        return email.encoders.encode_7or8bit
++    else:
++        raise ValueError(
++            "Unsupported encoding type: %s. Supported encoding types are: 'base64', '7or8bit'" % encoding
++        )
++
+ def prepare_multipart(fields):
+     """Takes a mapping, and prepares a multipart/form-data body
+ 
+@@ -1038,6 +1058,7 @@ def prepare_multipart(fields):
+ 
+     m = email.mime.multipart.MIMEMultipart('form-data')
+     for field, value in sorted(fields.items()):
++        multipart_encoding = 'base64'
+         if isinstance(value, str):
+             main_type = 'text'
+             sub_type = 'plain'
+@@ -1056,6 +1077,7 @@ def prepare_multipart(fields):
+                 except Exception:
+                     mime = 'application/octet-stream'
+             main_type, sep, sub_type = mime.partition('/')
++            multipart_encoding = value.get('multipart_encoding', 'base64')
+         else:
+             raise TypeError(
+                 'value must be a string, or mapping, cannot be type %s' % value.__class__.__name__
+@@ -1063,12 +1085,17 @@ def prepare_multipart(fields):
+ 
+         if not content and filename:
+             with open(to_bytes(filename, errors='surrogate_or_strict'), 'rb') as f:
+-                part = email.mime.application.MIMEApplication(f.read())
++                encoder = set_multipart_encoding(multipart_encoding)
++                part = email.mime.application.MIMEApplication(f.read(), _encoder=encoder)
+                 del part['Content-Type']
+                 part.add_header('Content-Type', '%s/%s' % (main_type, sub_type))
+         else:
+             part = email.mime.nonmultipart.MIMENonMultipart(main_type, sub_type)
+             part.set_payload(to_bytes(content))
++            # Only apply encoder for non-base64 encoding to maintain backward compatibility
++            if multipart_encoding != 'base64':
++                encoder = set_multipart_encoding(multipart_encoding)
++                encoder(part)
+ 
+         part.add_header('Content-Disposition', 'form-data')
+         del part['MIME-Version']

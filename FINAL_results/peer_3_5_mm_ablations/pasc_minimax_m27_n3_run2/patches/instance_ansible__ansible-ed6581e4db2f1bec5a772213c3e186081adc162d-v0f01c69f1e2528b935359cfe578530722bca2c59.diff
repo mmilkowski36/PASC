@@ -1,0 +1,61 @@
+diff --git a/lib/ansible/utils/collection_loader/_collection_finder.py b/lib/ansible/utils/collection_loader/_collection_finder.py
+index 70e2d1038e..3167575628 100644
+--- a/lib/ansible/utils/collection_loader/_collection_finder.py
++++ b/lib/ansible/utils/collection_loader/_collection_finder.py
+@@ -43,6 +43,12 @@ try:
+ except ImportError:
+     pass
+ 
++try:
++    from importlib.machinery import FileFinder
++    _FileFinder = FileFinder
++except ImportError:
++    _FileFinder = None
++
+ # NB: this supports import sanity test providing a different impl
+ try:
+     from ._collection_meta import _meta_yml_to_dict
+@@ -299,24 +305,34 @@ class _AnsiblePathHookFinder:
+     def find_module(self, fullname, path=None):
+         # we ignore the passed in path here- use what we got from the path hook init
+         finder = self._get_finder(fullname)
+-        if finder is not None:
+-            return finder.find_module(fullname, path=[self._pathctx])
+-        else:
++        if finder is None:
+             return None
+ 
++        # FileFinder.find_module() does not accept a path argument, so we must
++        # check the finder type and call it appropriately
++        if _FileFinder is not None and isinstance(finder, _FileFinder):
++            return finder.find_module(fullname)
++        else:
++            return finder.find_module(fullname, path=[self._pathctx])
++
+     def find_spec(self, fullname, target=None):
+         split_name = fullname.split('.')
+         toplevel_pkg = split_name[0]
+ 
+         finder = self._get_finder(fullname)
+-        if finder is not None:
+-            if toplevel_pkg == 'ansible_collections':
+-                return finder.find_spec(fullname, path=[self._pathctx])
+-            else:
+-                return finder.find_spec(fullname)
+-        else:
++        if finder is None:
+             return None
+ 
++        # FileFinder.find_spec() does not accept a path argument, so we must
++        # check the finder type and call it appropriately
++        if _FileFinder is not None and isinstance(finder, _FileFinder):
++            return finder.find_spec(fullname, target)
++
++        if toplevel_pkg == 'ansible_collections':
++            return finder.find_spec(fullname, path=[self._pathctx])
++        else:
++            return finder.find_spec(fullname)
++
+     def iter_modules(self, prefix):
+         # NB: this currently represents only what's on disk, and does not handle package redirection
+         return _iter_modules_impl([self._pathctx], prefix)

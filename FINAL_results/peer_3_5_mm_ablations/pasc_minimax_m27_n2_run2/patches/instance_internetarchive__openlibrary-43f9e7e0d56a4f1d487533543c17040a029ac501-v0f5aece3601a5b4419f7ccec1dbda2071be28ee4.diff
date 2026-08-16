@@ -1,0 +1,173 @@
+diff --git a/openlibrary/catalog/add_book/__init__.py b/openlibrary/catalog/add_book/__init__.py
+index fac5d4a30..a41504c6f 100644
+--- a/openlibrary/catalog/add_book/__init__.py
++++ b/openlibrary/catalog/add_book/__init__.py
+@@ -422,6 +422,23 @@ def isbns_from_record(rec: dict) -> list[str]:
+     return isbns
+ 
+ 
++def extract_wikisource_id(rec: dict) -> str | None:
++    """
++    Extract Wikisource identifier from source_records if present.
++
++    Wikisource source records have format: 'wikisource:{identifier}'
++    e.g., 'wikisource:en:Page Title'
++
++    :param dict rec: Edition record
++    :return: The Wikisource identifier if found, None otherwise
++    """
++    for source_record in rec.get('source_records', []):
++        if source_record.startswith('wikisource:'):
++            # Extract the identifier after 'wikisource:'
++            return source_record[len('wikisource:') :]
++    return None
++
++
+ def build_pool(rec: dict) -> dict[str, list[str]]:
+     """
+     Searches for existing edition matches on title and bibliographic keys.
+@@ -430,6 +447,18 @@ def build_pool(rec: dict) -> dict[str, list[str]]:
+     :rtype: dict
+     :return: {<identifier: title | isbn | lccn etc>: [list of /books/OL..M keys that match rec on <identifier>]}
+     """
++    # Special handling for Wikisource imports: only match on Wikisource identifier
++    if wikisource_id := extract_wikisource_id(rec):
++        # Search for editions that have the matching Wikisource identifier
++        wikisource_edition_keys = editions_matched(
++            rec, 'identifiers.wikisource', wikisource_id
++        )
++        if wikisource_edition_keys:
++            return {'wikisource': wikisource_edition_keys}
++        else:
++            # No matching edition found - do not fall back to other criteria
++            return {}
++
+     pool = defaultdict(set)
+     match_fields = ('title', 'oclc_numbers', 'lccn', 'ocaid')
+ 
+@@ -787,6 +816,16 @@ def validate_record(rec: dict) -> None:
+ 
+ def find_match(rec: dict, edition_pool: dict) -> str | None:
+     """Use rec to try to find an existing edition key that matches."""
++    # Special handling for Wikisource imports: only match on Wikisource identifier.
++    # The pool already contains only editions with the matching Wikisource ID,
++    # and we skip bibliographic matching (title, ISBN, etc.) as those are not
++    # reliable for Wikisource imports. Return the first matching edition directly.
++    if extract_wikisource_id(rec):
++        if edition_pool:
++            for edition_keys in edition_pool.values():
++                if edition_keys:
++                    return edition_keys[0]
++        return None
+     return find_quick_match(rec) or find_threshold_match(rec, edition_pool)
+ 
+ 
+diff --git a/openlibrary/catalog/add_book/tests/test_add_book.py b/openlibrary/catalog/add_book/tests/test_add_book.py
+index 3683931fc..54dea707f 100644
+--- a/openlibrary/catalog/add_book/tests/test_add_book.py
++++ b/openlibrary/catalog/add_book/tests/test_add_book.py
+@@ -2006,3 +2006,104 @@ def test_process_cover_url(
+     )
+     assert cover_url == expected_cover_url
+     assert edition == expected_edition
++
++
++def test_wikisource_import_no_match_without_wikisource_id(mock_site, ia_writeback):
++    """
++    Test that Wikisource imports do NOT match existing editions that don't have
++    a matching Wikisource identifier. Even if the title matches.
++    """
++    from openlibrary.catalog.add_book import build_pool, load
++    from openlibrary.catalog.add_book.load_book import build_query
++    import web
++
++    # Create an existing edition with a matching title but no Wikisource ID
++    existing_edition = mock_site.new_key('/type/edition')
++    mock_site.save({
++        'title': 'Test Book',
++        'type': {'key': '/type/edition'},
++        'key': existing_edition,
++    })
++
++    # Try to import a Wikisource edition with a different Wikisource ID
++    wikisource_rec = {
++        'title': 'Test Book',
++        'source_records': ['wikisource:en:Different_Page'],
++        'identifiers': {'wikisource': ['en:Different_Page']},
++    }
++
++    # build_pool should return empty for Wikisource imports when no matching Wikisource ID
++    pool = build_pool(wikisource_rec)
++    assert pool == {}, "Wikisource import should not match on title alone"
++
++    # The import should create a new edition
++    reply = load(wikisource_rec)
++    assert reply['success'] is True
++    assert reply['edition']['status'] == 'created'
++
++
++def test_wikisource_import_matches_edition_with_same_wikisource_id(mock_site, ia_writeback):
++    """
++    Test that Wikisource imports correctly match existing editions that have
++    the same Wikisource identifier.
++    """
++    from openlibrary.catalog.add_book import build_pool, load
++
++    wikisource_id = 'en:Test_Page'
++
++    # Create an existing edition with a matching Wikisource ID
++    existing_edition_key = mock_site.new_key('/type/edition')
++    mock_site.save({
++        'title': 'Test Book',
++        'type': {'key': '/type/edition'},
++        'key': existing_edition_key,
++        'identifiers': {'wikisource': [wikisource_id]},
++    })
++
++    # Try to import a Wikisource edition with the same Wikisource ID
++    wikisource_rec = {
++        'title': 'Test Book',
++        'source_records': [f'wikisource:{wikisource_id}'],
++        'identifiers': {'wikisource': [wikisource_id]},
++    }
++
++    # build_pool should return the existing edition
++    pool = build_pool(wikisource_rec)
++    assert existing_edition_key in pool.get('wikisource', []), \
++        "Wikisource import should match on Wikisource identifier"
++
++    # The import should match the existing edition and update it with new data
++    reply = load(wikisource_rec)
++    assert reply['success'] is True
++    assert reply['edition']['status'] in ('matched', 'modified')
++    assert reply['edition']['key'] == existing_edition_key
++
++
++def test_wikisource_import_creates_new_edition_when_no_match(mock_site, ia_writeback):
++    """
++    Test that a Wikisource import creates a new edition when no existing edition
++    has a matching Wikisource ID, even if there's a book with similar title/ISBN.
++    """
++    from openlibrary.catalog.add_book import load
++
++    # Create an existing edition with a similar title but no Wikisource ID
++    existing_edition_key = mock_site.new_key('/type/edition')
++    mock_site.save({
++        'title': 'Same Title Book',
++        'type': {'key': '/type/edition'},
++        'key': existing_edition_key,
++    })
++
++    # Import a Wikisource edition
++    wikisource_rec = {
++        'title': 'Same Title Book',
++        'source_records': ['wikisource:en:New_Page'],
++        'identifiers': {'wikisource': ['en:New_Page']},
++    }
++
++    reply = load(wikisource_rec)
++    assert reply['success'] is True
++    assert reply['edition']['status'] == 'created'
++
++    # Verify a new edition was created, not matched
++    assert reply['edition']['key'] != existing_edition_key

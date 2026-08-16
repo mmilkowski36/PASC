@@ -1,0 +1,155 @@
+diff --git a/scripts/affiliate_server.py b/scripts/affiliate_server.py
+index 5746f38b3..20d856db3 100644
+--- a/scripts/affiliate_server.py
++++ b/scripts/affiliate_server.py
+@@ -96,10 +96,10 @@ web.amazon_lookup_thread = None
+ 
+ class Priority(Enum):
+     """
+-    Priority for the `PrioritizedISBN` class.
++    Priority for the `PrioritizedIdentifier` class.
+ 
+     `queue.PriorityQueue` has a lowest-value-is-highest-priority system, but
+-    setting `PrioritizedISBN.priority` to 0 can make it look as if priority is
++    setting `PrioritizedIdentifier.priority` to 0 can make it look as if priority is
+     disabled. Using an `Enum` can help with that.
+     """
+ 
+@@ -113,34 +113,45 @@ class Priority(Enum):
+ 
+ 
+ @dataclass(order=True, slots=True)
+-class PrioritizedISBN:
++class PrioritizedIdentifier:
+     """
+-    Represent an ISBN's priority in the queue. Sorting is based on the `priority`
+-    attribute, then the `timestamp` to solve tie breaks within a specific priority,
+-    with priority going to whatever `min([items])` would return.
+-    For more, see https://docs.python.org/3/library/queue.html#queue.PriorityQueue.
++    Represent an identifier (ISBN or ASIN) with priority in the queue. Sorting is
++    based on the `priority` attribute, then the `timestamp` to solve tie breaks
++    within a specific priority, with priority going to whatever `min([items])`
++    would return. For more, see
++    https://docs.python.org/3/library/queue.html#queue.PriorityQueue.
+ 
+     Therefore, priority 0, which is equivalent to `Priority.HIGH`, is the highest
+     priority.
+ 
+-    This exists so certain ISBNs can go to the front of the queue for faster
++    This exists so certain identifiers can go to the front of the queue for faster
+     processing as their look-ups are time sensitive and should return look up data
+     to the caller (e.g. interactive API usage through `/isbn`).
+ 
+     Note: also handles Amazon-specific ASINs.
+     """
+ 
+-    isbn: str = field(compare=False)
++    identifier: str = field(compare=False)
++    stage_import: bool = field(default=True, compare=False)
+     priority: Priority = field(default=Priority.LOW)
+     timestamp: datetime = field(default_factory=datetime.now)
+ 
++    def __eq__(self, other):
++        if isinstance(other, PrioritizedIdentifier):
++            return self.identifier == other.identifier
++        return NotImplemented
++
++    def __hash__(self):
++        return hash(self.identifier)
++
+     def to_dict(self):
+         """
+-        Convert the PrioritizedISBN object to a dictionary representation suitable
+-        for JSON serialization.
++        Convert the PrioritizedIdentifier object to a dictionary representation
++        suitable for JSON serialization.
+         """
+         return {
+-            "isbn": self.isbn,
++            "identifier": self.identifier,
++            "stage_import": self.stage_import,
+             "priority": self.priority.name,
+             "timestamp": self.timestamp.isoformat(),
+         }
+@@ -399,7 +410,7 @@ class Submit:
+ 
+         `Priority.HIGH` is set when `?high_priority=true` and is the highest priority.
+         It is used when the caller is waiting for a response with the AMZ data, if
+-        available. See `PrioritizedISBN` for more on prioritization.
++        available. See `PrioritizedIdentifier` for more on prioritization.
+ 
+         NOTE: For this API, "ASINs" are ISBN 10s when valid ISBN 10s, and otherwise
+         they are Amazon-specific identifiers starting with "B".
+@@ -432,7 +443,7 @@ class Submit:
+         # Cache misses will be submitted to Amazon as ASINs (isbn10 if possible, or
+         # an 'true' ASIN otherwise) and the response will be `staged` for import.
+         if asin not in web.amazon_queue.queue:
+-            asin_queue_item = PrioritizedISBN(isbn=asin, priority=priority)
++            asin_queue_item = PrioritizedIdentifier(identifier=asin, priority=priority)
+             web.amazon_queue.put_nowait(asin_queue_item)
+ 
+         # Give us a snapshot over time of how many new isbns are currently queued
+diff --git a/scripts/tests/test_affiliate_server.py b/scripts/tests/test_affiliate_server.py
+index c3366db96..d4db9527b 100644
+--- a/scripts/tests/test_affiliate_server.py
++++ b/scripts/tests/test_affiliate_server.py
+@@ -17,7 +17,7 @@ sys.modules['_init_path'] = MagicMock()
+ 
+ from openlibrary.mocks.mock_infobase import mock_site  # noqa: F401
+ from scripts.affiliate_server import (  # noqa: E402
+-    PrioritizedISBN,
++    PrioritizedIdentifier,
+     Priority,
+     Submit,
+     get_isbns_from_book,
+@@ -129,17 +129,43 @@ def test_get_isbns_from_books():
+     ]
+ 
+ 
+-def test_prioritized_isbn_can_serialize_to_json() -> None:
++def test_prioritized_identifier_can_serialize_to_json() -> None:
+     """
+-    `PrioritizedISBN` needs to be be serializable to JSON because it is sometimes
++    `PrioritizedIdentifier` needs to be be serializable to JSON because it is sometimes
+     called in, e.g. `json.dumps()`.
+     """
+-    p_isbn = PrioritizedISBN(isbn="1111111111", priority=Priority.HIGH)
+-    dumped_isbn = json.dumps(p_isbn.to_dict())
+-    dict_isbn = json.loads(dumped_isbn)
++    p_id = PrioritizedIdentifier(identifier="1111111111", priority=Priority.HIGH, stage_import=False)
++    dumped_id = json.dumps(p_id.to_dict())
++    dict_id = json.loads(dumped_id)
+ 
+-    assert dict_isbn["priority"] == "HIGH"
+-    assert isinstance(dict_isbn["timestamp"], str)
++    assert dict_id["identifier"] == "1111111111"
++    assert dict_id["stage_import"] is False
++    assert dict_id["priority"] == "HIGH"
++    assert isinstance(dict_id["timestamp"], str)
++
++
++def test_prioritized_identifier_equality_and_hash() -> None:
++    """
++    `PrioritizedIdentifier` should properly implement equality and hash
++    based only on the identifier field for set uniqueness.
++    """
++    p_id1 = PrioritizedIdentifier(identifier="1234567890", priority=Priority.HIGH)
++    p_id2 = PrioritizedIdentifier(identifier="1234567890", priority=Priority.LOW)
++    p_id3 = PrioritizedIdentifier(identifier="0987654321", priority=Priority.HIGH)
++
++    # Same identifier should be equal
++    assert p_id1 == p_id2
++
++    # Different identifiers should not be equal
++    assert p_id1 != p_id3
++
++    # Hash should be based only on identifier
++    assert hash(p_id1) == hash(p_id2)
++    assert hash(p_id1) != hash(p_id3)
++
++    # Should work correctly in sets
++    id_set = {p_id1, p_id2, p_id3}
++    assert len(id_set) == 2  # p_id1 and p_id2 are duplicates
+ 
+ 
+ @pytest.mark.parametrize(

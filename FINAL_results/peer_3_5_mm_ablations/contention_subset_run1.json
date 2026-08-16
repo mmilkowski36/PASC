@@ -1,0 +1,38 @@
+{
+  "n_common": 73,
+  "set_composition": {
+    "N=2": "balanced24_n2 \u222a balanced26extra_n2 \u222a extra25_n2",
+    "N=3": "balanced24_n3 \u222a balanced26extra_n3 \u222a extra25_n3",
+    "N=5": "balanced50_n5 \u222a extra25_n5",
+    "note": "balanced50 \u2283 balanced24+balanced26extra; intersection = 73 instances valid in all three Ns"
+  },
+  "per_N": {
+    "N=2": {
+      "pass": 25,
+      "pass_pct": 34.24657534246575,
+      "any_destructive": 9,
+      "alternating_edit": 5,
+      "full_rewrite": 6,
+      "sed_reversal": 0,
+      "shared_lines": 0
+    },
+    "N=3": {
+      "pass": 27,
+      "pass_pct": 36.986301369863014,
+      "any_destructive": 20,
+      "alternating_edit": 12,
+      "full_rewrite": 12,
+      "sed_reversal": 3,
+      "shared_lines": 1
+    },
+    "N=5": {
+      "pass": 46,
+      "pass_pct": 63.013698630136986,
+      "any_destructive": 35,
+      "alternating_edit": 26,
+      "full_rewrite": 20,
+      "sed_reversal": 1,
+      "shared_lines": 1
+    }
+  }
+}

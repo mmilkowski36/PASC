@@ -1,0 +1,49 @@
+{
+  "config": "federated_minimax_m27_run2",
+  "model": "MiniMax-M2.7",
+  "set": "swe_bench_pro_python (266) \u2014 federated 2-agent (per-agent private trees), MiniMax-M2.7 temp=0",
+  "instances": 266,
+  "trajectories": 562,
+  "steps": 33694,
+  "api_calls": 34042,
+  "input_tokens": 29887849,
+  "output_tokens": 11329946,
+  "cached_input_tokens": 0,
+  "cost_usd_total_reported_by_trajectories": 22.5623,
+  "cost_per_instance_usd_reported_by_trajectories": 0.0848,
+  "cost_per_pass_usd_reported_by_trajectories": 0.1484,
+  "note_billed_higher": "MiniMax dashboard observed ~3.74\u00d7 higher billing than visible trajectory tokens; treat as lower bound.",
+  "tokens_per_instance": {
+    "input": 112360.3,
+    "output": 42593.8,
+    "cached_input": 0.0
+  },
+  "pricing_per_token": {
+    "input": 3e-07,
+    "output": 1.2e-06,
+    "cache_read": 6e-08,
+    "cache_write": 3.75e-07
+  },
+  "pass_metrics": {
+    "agent_0_pass": 140,
+    "agent_1_pass": 144,
+    "union_pass": 152,
+    "both_agree_pass": 132,
+    "only_agent_0": 8,
+    "only_agent_1": 12,
+    "both_fail": 114
+  },
+  "pass": 152,
+  "notes": {
+    "headline_metric": "UNION (oracle-best across 2 agents)",
+    "preds_json_source": "headline pick = first non-empty agent (agent_0 then agent_1)",
+    "merged_from": [
+      "federated_minimax_m27_run2_part1",
+      "federated_minimax_m27_run2_part2"
+    ],
+    "merge_policy": "part1 + part2 disjoint key union (both 133-instance \u2192 266 total).",
+    "eval_reconstruction_part1": "Some main MM eval runs got stuck before writing eval_results.json; reconstructed from per-instance _output.json + raw CSV fail_to_pass / pass_to_pass intersection. Instances missing _output.json marked False.",
+    "agent_1_eval_missing_part2": "RESOLVED: eval dir was misnamed eval_results_federated_minimax_m27_run2_part3_agent_1 (run2_part3 instead of run3_part2). 132 entries recovered.",
+    "agent_0_eval_subset_part2": "agent_0 eval covers 132 instances (1 instance had no agent_0 patch produced); the 1 missing patch marked False in eval."
+  }
+}

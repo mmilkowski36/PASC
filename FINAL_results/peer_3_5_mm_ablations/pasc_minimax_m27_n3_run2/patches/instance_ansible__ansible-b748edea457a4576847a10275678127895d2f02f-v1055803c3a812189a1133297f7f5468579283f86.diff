@@ -1,0 +1,261 @@
+diff --git a/lib/ansible/galaxy/api.py b/lib/ansible/galaxy/api.py
+index 1b03ce9354..7c06d4fc69 100644
+--- a/lib/ansible/galaxy/api.py
++++ b/lib/ansible/galaxy/api.py
+@@ -18,7 +18,7 @@ from ansible.module_utils.six import string_types
+ from ansible.module_utils.six.moves.urllib.error import HTTPError
+ from ansible.module_utils.six.moves.urllib.parse import quote as urlquote, urlencode, urlparse
+ from ansible.module_utils._text import to_bytes, to_native, to_text
+-from ansible.module_utils.urls import open_url
++from ansible.module_utils.urls import open_url, prepare_multipart
+ from ansible.utils.display import Display
+ from ansible.utils.hashing import secure_hash_s
+ 
+@@ -427,27 +427,21 @@ class GalaxyAPI:
+         with open(b_collection_path, 'rb') as collection_tar:
+             data = collection_tar.read()
+ 
+-        boundary = '--------------------------%s' % uuid.uuid4().hex
+         b_file_name = os.path.basename(b_collection_path)
+-        part_boundary = b"--" + to_bytes(boundary, errors='surrogate_or_strict')
+-
+-        form = [
+-            part_boundary,
+-            b"Content-Disposition: form-data; name=\"sha256\"",
+-            b"",
+-            to_bytes(secure_hash_s(data, hash_func=hashlib.sha256), errors='surrogate_or_strict'),
+-            part_boundary,
+-            b"Content-Disposition: file; name=\"file\"; filename=\"%s\"" % b_file_name,
+-            b"Content-Type: application/octet-stream",
+-            b"",
+-            data,
+-            b"%s--" % part_boundary,
+-        ]
+-        data = b"\r\n".join(form)
++
++        fields = {
++            'sha256': secure_hash_s(data, hash_func=hashlib.sha256),
++            'file': {
++                'filename': b_file_name,
++                'content': data,
++            },
++        }
++
++        content_type, body = prepare_multipart(fields)
+ 
+         headers = {
+-            'Content-type': 'multipart/form-data; boundary=%s' % boundary,
+-            'Content-length': len(data),
++            'Content-type': content_type,
++            'Content-length': len(body),
+         }
+ 
+         if 'v3' in self.available_api_versions:
+@@ -455,7 +449,7 @@ class GalaxyAPI:
+         else:
+             n_url = _urljoin(self.api_server, self.available_api_versions['v2'], 'collections') + '/'
+ 
+-        resp = self._call_galaxy(n_url, args=data, headers=headers, method='POST', auth_required=True,
++        resp = self._call_galaxy(n_url, args=body, headers=headers, method='POST', auth_required=True,
+                                  error_context_msg='Error when publishing collection to %s (%s)'
+                                                    % (self.name, self.api_server))
+         return resp['task']
+diff --git a/lib/ansible/module_utils/urls.py b/lib/ansible/module_utils/urls.py
+index 12ca9bc7a7..b2854e2bf3 100644
+--- a/lib/ansible/module_utils/urls.py
++++ b/lib/ansible/module_utils/urls.py
+@@ -42,6 +42,7 @@ import re
+ import socket
+ import sys
+ import tempfile
++import uuid
+ import traceback
+ 
+ from contextlib import contextmanager
+@@ -56,8 +57,10 @@ import ansible.module_utils.six.moves.http_cookiejar as cookiejar
+ import ansible.module_utils.six.moves.urllib.request as urllib_request
+ import ansible.module_utils.six.moves.urllib.error as urllib_error
+ 
+-from ansible.module_utils.six import PY3
++from ansible.module_utils.six import PY3, string_types
+ 
++from ansible.errors import AnsibleError
++from ansible.module_utils.common._collections_compat import Mapping
+ from ansible.module_utils.basic import get_distribution
+ from ansible.module_utils._text import to_bytes, to_native, to_text
+ 
+@@ -1589,3 +1592,81 @@ def fetch_file(module, url, data=None, headers=None, method=None,
+     except Exception as e:
+         module.fail_json(msg="Failure downloading %s, %s" % (url, to_native(e)))
+     return fetch_temp_file.name
++
++
++def prepare_multipart(fields):
++    """
++    Prepare a multipart/form-data body from a dictionary of fields.
++
++    :arg fields: A mapping of field names to field values. Values can be:
++        - A string or bytes (plain text field)
++        - A mapping with keys:
++            - 'filename': Path to file to include (required if 'content' not provided)
++            - 'content': File content as string or bytes (required if 'filename' not provided)
++            - 'mime_type': MIME type for the file (optional, defaults to 'application/octet-stream')
++    :returns: A tuple of (Content-Type header string, body as bytes)
++    """
++    if not isinstance(fields, Mapping):
++        raise TypeError('fields must be a Mapping, not %s' % type(fields).__name__)
++
++    boundary = b'--------------------------%s' % to_bytes(uuid.uuid4().hex)
++
++    body = []
++    for field, value in fields.items():
++        if isinstance(value, dict):
++            # Field value is a mapping with file info
++            if 'filename' not in value and 'content' not in value:
++                raise ValueError('Mapping must contain at least one of "filename" or "content" keys')
++
++            if 'filename' in value and 'content' not in value:
++                # Read content from file
++                filename = value['filename']
++                try:
++                    with open(filename, 'rb') as f:
++                        content = f.read()
++                except IOError as e:
++                    raise AnsibleError('Unable to open file %s: %s' % (to_native(filename), to_native(e)))
++            elif 'content' in value:
++                content = value['content']
++                filename = value.get('filename', '')
++
++            # Determine MIME type
++            try:
++                mime_type = value.get('mime_type', 'application/octet-stream')
++            except Exception:
++                mime_type = 'application/octet-stream'
++
++            # Encode filename for Content-Disposition header
++            b_filename = to_bytes(filename)
++            b_mime_type = to_bytes(mime_type)
++            b_content = to_bytes(content)
++
++            body.append(b'--%s' % boundary)
++            if filename:
++                body.append(b'Content-Disposition: form-data; name="%s"; filename="%s"' % (to_bytes(field), b_filename))
++            else:
++                body.append(b'Content-Disposition: form-data; name="%s"' % to_bytes(field))
++            body.append(b'Content-Type: %s' % b_mime_type)
++            body.append(b'')
++            body.append(b_content)
++        elif isinstance(value, (string_types, bytes)):
++            # Simple text field
++            body.append(b'--%s' % boundary)
++            body.append(b'Content-Disposition: form-data; name="%s"' % to_bytes(field))
++            body.append(b'')
++            body.append(to_bytes(value))
++        else:
++            raise TypeError('Field values must be a string, bytes, or a mapping, not %s' % type(value).__name__)
++
++    body.append(b'--%s--' % boundary)
++    body.append(b'')
++
++    b_boundary = to_bytes(boundary)
++    body_parts = [b'\r\n' + part for part in body]
++    # First part should not have \r\n prefix
++    if body_parts:
++        body_parts[0] = body_parts[0][2:]
++
++    content_type = 'multipart/form-data; boundary=%s' % to_native(b_boundary)
++
++    return content_type, b''.join(body_parts)
+diff --git a/lib/ansible/modules/uri.py b/lib/ansible/modules/uri.py
+index 9110301146..91c177d658 100644
+--- a/lib/ansible/modules/uri.py
++++ b/lib/ansible/modules/uri.py
+@@ -55,8 +55,10 @@ options:
+         body argument, if needed, and automatically sets the Content-Type header accordingly.
+         As of C(2.3) it is possible to override the `Content-Type` header, when
+         set to C(json) or C(form-urlencoded) via the I(headers) option.
++        When set to C(form-multipart), the body must be a dictionary of dictionaries
++        and the Content-Type header will be set automatically.
+     type: str
+-    choices: [ form-urlencoded, json, raw ]
++    choices: [ form-urlencoded, form-multipart, json, raw ]
+     default: raw
+     version_added: "2.0"
+   method:
+@@ -371,7 +373,7 @@ from ansible.module_utils.six import PY2, iteritems, string_types
+ from ansible.module_utils.six.moves.urllib.parse import urlencode, urlsplit
+ from ansible.module_utils._text import to_native, to_text
+ from ansible.module_utils.common._collections_compat import Mapping, Sequence
+-from ansible.module_utils.urls import fetch_url, url_argument_spec
++from ansible.module_utils.urls import fetch_url, prepare_multipart, url_argument_spec
+ 
+ JSON_CANDIDATES = ('text', 'json', 'javascript')
+ 
+@@ -573,7 +575,7 @@ def main():
+         url_username=dict(type='str', aliases=['user']),
+         url_password=dict(type='str', aliases=['password'], no_log=True),
+         body=dict(type='raw'),
+-        body_format=dict(type='str', default='raw', choices=['form-urlencoded', 'json', 'raw']),
++        body_format=dict(type='str', default='raw', choices=['form-urlencoded', 'form-multipart', 'json', 'raw']),
+         src=dict(type='path'),
+         method=dict(type='str', default='GET'),
+         return_content=dict(type='bool', default=False),
+@@ -626,6 +628,15 @@ def main():
+                 module.fail_json(msg='failed to parse body as form_urlencoded: %s' % to_native(e), elapsed=0)
+         if 'content-type' not in [header.lower() for header in dict_headers]:
+             dict_headers['Content-Type'] = 'application/x-www-form-urlencoded'
++    elif body_format == 'form-multipart':
++        if not isinstance(body, Mapping):
++            module.fail_json(msg='body must be a mapping (dict) when body_format is "form-multipart"', elapsed=0)
++        try:
++            content_type, body = prepare_multipart(body)
++        except (TypeError, ValueError) as e:
++            module.fail_json(msg='failed to parse body as form_multipart: %s' % to_native(e), elapsed=0)
++        if 'content-type' not in [header.lower() for header in dict_headers]:
++            dict_headers['Content-Type'] = content_type
+ 
+     if creates is not None:
+         # do not run the command if the line contains creates=filename
+diff --git a/lib/ansible/plugins/action/uri.py b/lib/ansible/plugins/action/uri.py
+index 63280e7881..5e8d1e6f6b 100644
+--- a/lib/ansible/plugins/action/uri.py
++++ b/lib/ansible/plugins/action/uri.py
+@@ -30,8 +30,38 @@ class ActionModule(ActionBase):
+ 
+         src = self._task.args.get('src', None)
+         remote_src = boolean(self._task.args.get('remote_src', 'no'), strict=False)
++        body_format = self._task.args.get('body_format', 'raw')
++        body = self._task.args.get('body', None)
+ 
+         try:
++            # Handle form-multipart body_format
++            if body_format == 'form-multipart' and body is not None:
++                if not isinstance(body, dict):
++                    raise AnsibleActionFail('body must be a mapping (dict) when body_format is "form-multipart", not %s' % type(body).__name__)
++
++                # Process body fields for files that need to be transferred
++                for field, value in body.items():
++                    if isinstance(value, dict):
++                        if 'filename' in value and 'content' not in value:
++                            # File reference that needs to be transferred
++                            filename = value['filename']
++                            try:
++                                # Resolve the file path
++                                file_path = self._find_needle('files', filename)
++                            except AnsibleError as e:
++                                raise AnsibleActionFail(to_native(e))
++
++                            # Transfer the file to the remote system
++                            tmp_dest = self._connection._shell.join_path(
++                                self._connection._shell.tmpdir,
++                                os.path.basename(file_path)
++                            )
++                            self._transfer_file(file_path, tmp_dest)
++                            self._fixup_perms2((self._connection._shell.tmpdir, tmp_dest))
++
++                            # Update the filename to point to the remote path
++                            value['filename'] = tmp_dest
++
+             if (src and remote_src) or not src:
+                 # everything is remote, so we just execute the module
+                 # without changing any of the module arguments

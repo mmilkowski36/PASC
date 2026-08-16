@@ -1,0 +1,398 @@
+diff --git a/lib/ansible/errors/__init__.py b/lib/ansible/errors/__init__.py
+index 93871b9e9a..88e881b5a2 100644
+--- a/lib/ansible/errors/__init__.py
++++ b/lib/ansible/errors/__init__.py
+@@ -276,20 +276,34 @@ class AnsibleFileNotFound(AnsibleRuntimeError):
+                                                   suppress_extended_error=suppress_extended_error, orig_exc=orig_exc)
+ 
+ 
+-class AnsiblePluginRemoved(AnsibleRuntimeError):
+-    ''' a requested plugin has been removed '''
++
++class AnsiblePluginError(AnsibleError):
++    """ a plugin had an error """
++    def __init__(self, message="", plugin_load_context=None, obj=None, show_content=True, suppress_extended_error=False, orig_exc=None):
++        super(AnsiblePluginError, self).__init__(message=message, obj=obj, show_content=show_content,
++                                                suppress_extended_error=suppress_extended_error, orig_exc=orig_exc)
++        self.plugin_load_context = plugin_load_context
++
++
++class AnsiblePluginRemovedError(AnsiblePluginError):
++    """ a requested plugin has been removed """
+     pass
+ 
+ 
+-class AnsiblePluginCircularRedirect(AnsibleRuntimeError):
+-    '''a cycle was detected in plugin redirection'''
++class AnsiblePluginCircularRedirectError(AnsiblePluginError):
++    """a cycle was detected in plugin redirection"""
+     pass
+ 
+ 
+-class AnsibleCollectionUnsupportedVersionError(AnsibleRuntimeError):
+-    '''a collection is not supported by this version of Ansible'''
++class AnsibleCollectionUnsupportedVersionError(AnsiblePluginError):
++    """a collection is not supported by this version of Ansible"""
+     pass
+ 
++# Backward compatibility aliases - these are deprecated, use the AnsiblePlugin*Error versions
++AnsiblePluginRemoved = AnsiblePluginRemovedError
++AnsiblePluginCircularRedirect = AnsiblePluginCircularRedirectError
++# Note: AnsibleCollectionUnsupportedVersionError now inherits from AnsiblePluginError
++
+ 
+ # These Exceptions are temporary, using them as flow control until we can get a better solution.
+ # DO NOT USE as they will probably be removed soon.
+diff --git a/lib/ansible/executor/task_executor.py b/lib/ansible/executor/task_executor.py
+index f837cafa83..799b202905 100644
+--- a/lib/ansible/executor/task_executor.py
++++ b/lib/ansible/executor/task_executor.py
+@@ -911,13 +911,14 @@ class TaskExecutor:
+ 
+         # load connection
+         conn_type = connection_name
+-        connection = self._shared_loader_obj.connection_loader.get(
++        connection_result = self._shared_loader_obj.connection_loader.get_with_context(
+             conn_type,
+             self._play_context,
+             self._new_stdin,
+             task_uuid=self._task._uuid,
+             ansible_playbook_pid=to_text(os.getppid())
+         )
++        connection = connection_result.object
+ 
+         if not connection:
+             raise AnsibleError("the connection plugin '%s' was not found" % conn_type)
+diff --git a/lib/ansible/plugins/action/__init__.py b/lib/ansible/plugins/action/__init__.py
+index 9e2b88b868..453061b982 100644
+--- a/lib/ansible/plugins/action/__init__.py
++++ b/lib/ansible/plugins/action/__init__.py
+@@ -191,9 +191,14 @@ class ActionBase(with_metaclass(ABCMeta, object)):
+                         if key in module_args:
+                             module_args[key] = self._connection._shell._unquote(module_args[key])
+ 
+-            module_path = self._shared_loader_obj.module_loader.find_plugin(module_name, mod_type, collection_list=self._task.collections)
+-            if module_path:
++            module_context = self._shared_loader_obj.module_loader.find_plugin_with_context(module_name, mod_type, collection_list=self._task.collections)
++            if module_context.resolved and module_context.plugin_resolved_path:
++                module_path = module_context.plugin_resolved_path
+                 break
++            elif module_context.pending_redirect:
++                # Module has been redirected, continue with the new name
++                module_name = module_context.pending_redirect
++            # If not resolved and no redirect, continue to try next mod_type
+         else:  # This is a for-else: http://bit.ly/1ElPkyg
+             raise AnsibleError("The module %s was not found in configured module paths" % (module_name))
+ 
+diff --git a/lib/ansible/plugins/loader.py b/lib/ansible/plugins/loader.py
+index 3dd024e860..9fc2ceae8c 100644
+--- a/lib/ansible/plugins/loader.py
++++ b/lib/ansible/plugins/loader.py
+@@ -13,10 +13,10 @@ import os.path
+ import sys
+ import warnings
+ 
+-from collections import defaultdict
++from collections import defaultdict, namedtuple
+ 
+ from ansible import constants as C
+-from ansible.errors import AnsibleError, AnsiblePluginCircularRedirect, AnsiblePluginRemoved, AnsibleCollectionUnsupportedVersionError
++from ansible.errors import AnsibleError, AnsiblePluginCircularRedirectError, AnsiblePluginRemovedError, AnsibleCollectionUnsupportedVersionError
+ from ansible.module_utils._text import to_bytes, to_text, to_native
+ from ansible.module_utils.compat.importlib import import_module
+ from ansible.module_utils.six import string_types
+@@ -50,6 +50,9 @@ try:
+ except ImportError:
+     import imp
+ 
++# Named tuple for get_with_context result
++get_with_context_result = namedtuple('get_with_context_result', ['object', 'plugin_load_context'])
++
+ display = Display()
+ 
+ _tombstones = None
+@@ -465,7 +468,7 @@ class PluginLoader:
+                 plugin_load_context.removal_version = removal_version
+                 plugin_load_context.resolved = True
+                 plugin_load_context.exit_reason = removed_msg
+-                return plugin_load_context
++                raise AnsiblePluginRemovedError(removed_msg, plugin_load_context=plugin_load_context)
+ 
+             redirect = routing_metadata.get('redirect', None)
+ 
+@@ -597,7 +600,7 @@ class PluginLoader:
+                         plugin_load_context = self._find_fq_plugin(candidate_name, suffix, plugin_load_context=plugin_load_context)
+                     if plugin_load_context.resolved or plugin_load_context.pending_redirect:  # if we got an answer or need to chase down a redirect, return
+                         return plugin_load_context
+-                except (AnsiblePluginRemoved, AnsiblePluginCircularRedirect, AnsibleCollectionUnsupportedVersionError):
++                except (AnsiblePluginRemovedError, AnsiblePluginCircularRedirectError, AnsibleCollectionUnsupportedVersionError):
+                     # these are generally fatal, let them fly
+                     raise
+                 except ImportError as ie:
+@@ -756,61 +759,75 @@ class PluginLoader:
+         setattr(obj, '_load_name', name)
+         setattr(obj, '_redirected_names', redirected_names or [])
+ 
+-    def get(self, name, *args, **kwargs):
+-        ''' instantiates a plugin of the given name using arguments '''
++    def get_with_context(self, name, *args, **kwargs):
++        """ instantiates a plugin of the given name using arguments, returns (plugin, context) """
+ 
+         found_in_cache = True
+         class_only = kwargs.pop('class_only', False)
+         collection_list = kwargs.pop('collection_list', None)
+-        if name in self.aliases:
+-            name = self.aliases[name]
+-        plugin_load_context = self.find_plugin_with_context(name, collection_list=collection_list)
+-        if not plugin_load_context.resolved or not plugin_load_context.plugin_resolved_path:
+-            # FIXME: this is probably an error (eg removed plugin)
+-            return None
++        plugin_load_context = None
+ 
+-        name = plugin_load_context.plugin_resolved_name
+-        path = plugin_load_context.plugin_resolved_path
+-        redirected_names = plugin_load_context.redirect_list or []
+-
+-        if path not in self._module_cache:
+-            self._module_cache[path] = self._load_module_source(name, path)
+-            self._load_config_defs(name, self._module_cache[path], path)
+-            found_in_cache = False
+-
+-        obj = getattr(self._module_cache[path], self.class_name)
+-        if self.base_class:
+-            # The import path is hardcoded and should be the right place,
+-            # so we are not expecting an ImportError.
+-            module = __import__(self.package, fromlist=[self.base_class])
+-            # Check whether this obj has the required base class.
+-            try:
+-                plugin_class = getattr(module, self.base_class)
+-            except AttributeError:
+-                return None
+-            if not issubclass(obj, plugin_class):
+-                return None
++        try:
++            if name in self.aliases:
++                name = self.aliases[name]
++            plugin_load_context = self.find_plugin_with_context(name, collection_list=collection_list)
++            if not plugin_load_context.resolved or not plugin_load_context.plugin_resolved_path:
++                # Plugin was not resolved, return context with object=None
++                return get_with_context_result(None, plugin_load_context)
+ 
+-        # FIXME: update this to use the load context
+-        self._display_plugin_load(self.class_name, name, self._searched_paths, path, found_in_cache=found_in_cache, class_only=class_only)
++            name = plugin_load_context.plugin_resolved_name
++            path = plugin_load_context.plugin_resolved_path
++            redirected_names = plugin_load_context.redirect_list or []
+ 
+-        if not class_only:
+-            try:
+-                # A plugin may need to use its _load_name in __init__ (for example, to set
+-                # or get options from config), so update the object before using the constructor
+-                instance = object.__new__(obj)
+-                self._update_object(instance, name, path, redirected_names)
+-                obj.__init__(instance, *args, **kwargs)
+-                obj = instance
+-            except TypeError as e:
+-                if "abstract" in e.args[0]:
+-                    # Abstract Base Class.  The found plugin file does not
+-                    # fully implement the defined interface.
+-                    return None
+-                raise
++            if path not in self._module_cache:
++                self._module_cache[path] = self._load_module_source(name, path)
++                self._load_config_defs(name, self._module_cache[path], path)
++                found_in_cache = False
++
++            obj = getattr(self._module_cache[path], self.class_name)
++            if self.base_class:
++                module = __import__(self.package, fromlist=[self.base_class])
++                try:
++                    plugin_class = getattr(module, self.base_class)
++                except AttributeError:
++                    return get_with_context_result(None, plugin_load_context)
++                if not issubclass(obj, plugin_class):
++                    return get_with_context_result(None, plugin_load_context)
++
++            self._display_plugin_load(self.class_name, name, self._searched_paths, path, found_in_cache=found_in_cache, class_only=class_only)
++
++            if not class_only:
++                try:
++                    instance = object.__new__(obj)
++                    self._update_object(instance, name, path, redirected_names)
++                    obj.__init__(instance, *args, **kwargs)
++                    obj = instance
++                except TypeError as e:
++                    if "abstract" in e.args[0]:
++                        return get_with_context_result(None, plugin_load_context)
++                    raise
++
++            self._update_object(obj, name, path, redirected_names)
++            return get_with_context_result(obj, plugin_load_context)
++
++        except AnsiblePluginRemovedError:
++            raise
++        except AnsiblePluginCircularRedirectError:
++            raise
++        except AnsibleCollectionUnsupportedVersionError:
++            raise
++        except Exception as ex:
++            if plugin_load_context is None:
++                plugin_load_context = PluginLoadContext()
++                plugin_load_context.original_name = name
++            plugin_load_context.error_list.append(to_native(ex))
++            return get_with_context_result(None, plugin_load_context)
++
++    def get(self, name, *args, **kwargs):
++        """ instantiates a plugin of the given name using arguments """
+ 
+-        self._update_object(obj, name, path, redirected_names)
+-        return obj
++        result = self.get_with_context(name, *args, **kwargs)
++        return result.object
+ 
+     def _display_plugin_load(self, class_name, name, searched_paths, path, found_in_cache=None, class_only=None):
+         ''' formats data to display debug info for plugin loading, also avoids processing unless really needed '''
+diff --git a/lib/ansible/template/__init__.py b/lib/ansible/template/__init__.py
+index 3a46f199ae..f4b566c0af 100644
+--- a/lib/ansible/template/__init__.py
++++ b/lib/ansible/template/__init__.py
+@@ -42,7 +42,7 @@ from jinja2.loaders import FileSystemLoader
+ from jinja2.runtime import Context, StrictUndefined
+ 
+ from ansible import constants as C
+-from ansible.errors import AnsibleError, AnsibleFilterError, AnsibleUndefinedVariable, AnsibleAssertionError
++from ansible.errors import AnsibleError, AnsiblePluginRemovedError, AnsibleFilterError, AnsibleUndefinedVariable, AnsibleAssertionError
+ from ansible.module_utils.six import iteritems, string_types, text_type
+ from ansible.module_utils._text import to_native, to_text, to_bytes
+ from ansible.module_utils.common._collections_compat import Sequence, Mapping, MutableMapping
+@@ -403,6 +403,8 @@ class JinjaPluginIntercept(MutableMapping):
+ 
+                 try:
+                     plugin_impl = self._pluginloader.get(module_name)
++                except AnsiblePluginRemovedError as e:
++                    raise TemplateSyntaxError(to_native(e), 0)
+                 except Exception as e:
+                     raise TemplateSyntaxError(to_native(e), 0)
+ 
+diff --git a/lib/ansible/utils/display.py b/lib/ansible/utils/display.py
+index e305d859ad..a83b06cc60 100644
+--- a/lib/ansible/utils/display.py
++++ b/lib/ansible/utils/display.py
+@@ -254,47 +254,53 @@ class Display(with_metaclass(Singleton, object)):
+             else:
+                 self.display("<%s> %s" % (host, msg), color=C.COLOR_VERBOSE, stderr=to_stderr)
+ 
+-    def deprecated(self, msg, version=None, removed=False, date=None):
+-        ''' used to print out a deprecation message.'''
+-
+-        if not removed and not C.DEPRECATION_WARNINGS:
+-            return
++    def get_deprecation_message(self, msg, version=None, date=None, removed=False, collection_name=None):
++        """ Generate a standardized deprecation/removal message.
++        
++        Returns a consistently formatted deprecation or removal warning string.
++        This method replaces scattered deprecation formatting logic and supports
++        standardized messaging across Ansible.
++        """
++        if removed:
++            return "[DEPRECATED]: %s.\nPlease update your playbooks." % msg
+ 
+-        if not removed:
+-            if date:
+-                m = None
+-                if isinstance(date, string_types):
+-                    version = to_native(date)
+-                    m = TAGGED_VERSION_RE.match(date)
++        if date:
++            if isinstance(date, string_types):
++                m = TAGGED_VERSION_RE.match(date)
+                 if m:
+-                    collection = m.group(1)
++                    date_collection = m.group(1)
+                     date = m.group(2)
+-                    if collection == 'ansible.builtin':
+-                        collection = 'Ansible-base'
+-                    new_msg = "[DEPRECATION WARNING]: %s. This feature will be removed in a release of %s after %s." % (
+-                        msg, collection, date)
+-                else:
+-                    new_msg = "[DEPRECATION WARNING]: %s. This feature will be removed in a release after %s." % (
+-                        msg, date)
+-            elif version:
+-                m = None
+-                if isinstance(version, string_types):
+-                    version = to_native(version)
+-                    m = TAGGED_VERSION_RE.match(version)
++                    if date_collection == 'ansible.builtin':
++                        date_collection = 'Ansible-base'
++                    return "[DEPRECATION WARNING]: %s. This feature will be removed in a release of %s after %s." % (
++                        msg, date_collection, date)
++            return "[DEPRECATION WARNING]: %s. This feature will be removed in a release after %s." % (msg, date)
++        elif version:
++            if isinstance(version, string_types):
++                m = TAGGED_VERSION_RE.match(version)
+                 if m:
+-                    collection = m.group(1)
++                    version_collection = m.group(1)
+                     version = m.group(2)
+-                    if collection == 'ansible.builtin':
+-                        collection = 'Ansible-base'
+-                    new_msg = "[DEPRECATION WARNING]: %s. This feature will be removed in version %s of %s." % (msg, version,
+-                                                                                                                collection)
+-                else:
+-                    new_msg = "[DEPRECATION WARNING]: %s. This feature will be removed in version %s." % (msg, version)
+-            else:
+-                new_msg = "[DEPRECATION WARNING]: %s. This feature will be removed in a future release." % (msg)
+-            new_msg = new_msg + " Deprecation warnings can be disabled by setting deprecation_warnings=False in ansible.cfg.\n\n"
++                    if version_collection == 'ansible.builtin':
++                        version_collection = 'Ansible-base'
++                    return "[DEPRECATION WARNING]: %s. This feature will be removed in version %s of %s." % (
++                        msg, version, version_collection)
++            return "[DEPRECATION WARNING]: %s. This feature will be removed in version %s." % (msg, version)
+         else:
+-            raise AnsibleError("[DEPRECATED]: %s.\nPlease update your playbooks." % msg)
++            return "[DEPRECATION WARNING]: %s. This feature will be removed in a future release." % msg
++
++
++    def deprecated(self, msg, version=None, removed=False, date=None, collection_name=None):
++        ''' used to print out a deprecation message.'''
++
++        if removed:
++            raise AnsibleError(self.get_deprecation_message(msg, version=version, date=date, removed=True, collection_name=collection_name))
++
++        if not C.DEPRECATION_WARNINGS:
++            return
++
++        new_msg = self.get_deprecation_message(msg, version=version, date=date, removed=False, collection_name=collection_name)
++        new_msg = new_msg + " Deprecation warnings can be disabled by setting deprecation_warnings=False in ansible.cfg.\n\n"
+ 
+         wrapped = textwrap.wrap(new_msg, self.columns, drop_whitespace=False)
+         new_msg = "\n".join(wrapped) + "\n"
+diff --git a/test/units/plugins/action/test_action.py b/test/units/plugins/action/test_action.py
+index 1a8001df50..df50c7a2f6 100644
+--- a/test/units/plugins/action/test_action.py
++++ b/test/units/plugins/action/test_action.py
+@@ -130,8 +130,24 @@ class TestActionBase(unittest.TestCase):
+             else:
+                 return '/fake/path/to/%s' % name
+ 
++        # Mock context class for find_plugin_with_context
++        class MockPluginLoadContext:
++            def __init__(self, resolved_path=None):
++                self.resolved = resolved_path is not None
++                self.plugin_resolved_path = resolved_path
++                self.pending_redirect = None
++
++        def mock_find_plugin_with_context(name, options, collection_list=None):
++            if name == 'badmodule':
++                return MockPluginLoadContext(resolved_path=None)
++            elif '.ps1' in options:
++                return MockPluginLoadContext(resolved_path='/fake/path/to/%s.ps1' % name)
++            else:
++                return MockPluginLoadContext(resolved_path='/fake/path/to/%s' % name)
++
+         mock_module_loader = MagicMock()
+         mock_module_loader.find_plugin.side_effect = mock_find_plugin
++        mock_module_loader.find_plugin_with_context.side_effect = mock_find_plugin_with_context
+         mock_shared_obj_loader = MagicMock()
+         mock_shared_obj_loader.module_loader = mock_module_loader
+ 

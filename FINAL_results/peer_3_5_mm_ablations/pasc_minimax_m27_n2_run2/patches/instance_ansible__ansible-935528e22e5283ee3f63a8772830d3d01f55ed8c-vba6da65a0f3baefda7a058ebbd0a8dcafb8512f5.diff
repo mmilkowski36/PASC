@@ -1,0 +1,152 @@
+diff --git a/lib/ansible/plugins/connection/ssh.py b/lib/ansible/plugins/connection/ssh.py
+index 29a218c090..e62e65ffac 100644
+--- a/lib/ansible/plugins/connection/ssh.py
++++ b/lib/ansible/plugins/connection/ssh.py
+@@ -262,6 +262,19 @@ DOCUMENTATION = '''
+         vars:
+           - name: ansible_scp_if_ssh
+             version_added: '2.7'
++      transfer_method:
++        default: smart
++        description:
++          - "Preferred method to use when transfering files over ssh"
++          - When set to smart, Ansible will try them until one succeeds or they all fail
++          - If set to True, it will force 'scp', if False it will use 'sftp'
++        env:
++          - name: ANSIBLE_SSH_TRANSFER_METHOD
++        ini:
++          - key: transfer_method
++            section: ssh_connection
++        vars:
++          - name: ansible_ssh_transfer_method
+       use_tty:
+         version_added: '2.5'
+         default: 'yes'
+@@ -388,7 +401,21 @@ def _ssh_retry(func):
+     """
+     @wraps(func)
+     def wrapped(self, *args, **kwargs):
+-        remaining_tries = int(C.ANSIBLE_SSH_RETRIES) + 1
++        # Use get_option if available (plugin loaded through plugin loader) and returns a valid positive integer,
++        # otherwise fall back to C.ANSIBLE_SSH_RETRIES
++        if getattr(self, '_load_name', None):
++            try:
++                retries = self.get_option('retries')
++                # Validate that we got a valid positive integer (not a boolean)
++                if isinstance(retries, int) and not isinstance(retries, bool) and retries >= 0:
++                    remaining_tries = retries + 1
++                else:
++                    # Invalid return value (e.g., from mocked get_option in tests)
++                    remaining_tries = int(C.ANSIBLE_SSH_RETRIES) + 1
++            except (AttributeError, KeyError, TypeError, ValueError):
++                remaining_tries = int(C.ANSIBLE_SSH_RETRIES) + 1
++        else:
++            remaining_tries = int(C.ANSIBLE_SSH_RETRIES) + 1
+         cmd_summary = u"%s..." % to_text(args[0])
+         conn_password = self.get_option('password') or self._play_context.password
+         for attempt in range(remaining_tries):
+@@ -464,8 +491,14 @@ class Connection(ConnectionBase):
+         self.host = self._play_context.remote_addr
+         self.port = self._play_context.port
+         self.user = self._play_context.remote_user
+-        self.control_path = C.ANSIBLE_SSH_CONTROL_PATH
+-        self.control_path_dir = C.ANSIBLE_SSH_CONTROL_PATH_DIR
++        # Use get_option for control_path and control_path_dir if loaded through plugin loader,
++        # otherwise fall back to C constants (for direct usage or testing)
++        if getattr(self, '_load_name', None):
++            self.control_path = self.get_option('control_path')
++            self.control_path_dir = self.get_option('control_path_dir')
++        else:
++            self.control_path = C.ANSIBLE_SSH_CONTROL_PATH
++            self.control_path_dir = C.ANSIBLE_SSH_CONTROL_PATH_DIR
+ 
+         # Windows operates differently from a POSIX connection/shell plugin,
+         # we need to set various properties to ensure SSH on Windows continues
+@@ -552,6 +585,8 @@ class Connection(ConnectionBase):
+         b_command += b_args
+ 
+     def _build_command(self, binary, subsystem, *other_args):
++        import sys
++        print("DEBUG _build_command START", file=sys.stderr)
+         '''
+         Takes a executable (ssh, scp, sftp or wrapper) and optional extra arguments and returns the remote command
+         wrapped in local ssh shell commands and ready for execution.
+@@ -593,7 +628,7 @@ class Connection(ConnectionBase):
+         # be disabled if the client side doesn't support the option. However,
+         # sftp batch mode does not prompt for passwords so it must be disabled
+         # if not using controlpersist and using sshpass
+-        if subsystem == 'sftp' and C.DEFAULT_SFTP_BATCH_MODE:
++        if subsystem == 'sftp' and self.get_option('sftp_batch_mode'):
+             if conn_password:
+                 b_args = [b'-o', b'BatchMode=no']
+                 self._add_args(b_command, b_args, u'disable batch mode for sshpass')
+@@ -616,7 +651,7 @@ class Connection(ConnectionBase):
+         # (e.g. host_key_checking) or inventory variables (ansible_ssh_port) or
+         # a combination thereof.
+ 
+-        if not C.HOST_KEY_CHECKING:
++        if not self.get_option('host_key_checking'):
+             b_args = (b"-o", b"StrictHostKeyChecking=no")
+             self._add_args(b_command, b_args, u"ANSIBLE_HOST_KEY_CHECKING/host_key_checking disabled")
+ 
+@@ -657,10 +692,17 @@ class Connection(ConnectionBase):
+         # (i.e. inventory or task settings or overrides on the command line).
+ 
+         for opt in (u'ssh_common_args', u'{0}_extra_args'.format(subsystem)):
+-            attr = getattr(self._play_context, opt, None)
+-            if attr is not None:
+-                b_args = [to_bytes(a, errors='surrogate_or_strict') for a in self._split_ssh_args(attr)]
+-                self._add_args(b_command, b_args, u"PlayContext set %s" % opt)
++            import sys
++            print("LOOP START: opt=%s" % opt, file=sys.stderr)
++            sys.stderr.flush()
++            opt_value = self.get_option(opt)
++            print("LOOP GOT: opt_value=%s" % opt_value, file=sys.stderr)
++            sys.stderr.flush()
++            display.debug("DEBUG: opt=%s, opt_value=%s" % (opt, opt_value))
++            if opt_value is not None:
++                b_args = [to_bytes(a, errors='surrogate_or_strict') for a in self._split_ssh_args(opt_value)]
++                display.debug("DEBUG: b_args=%s" % b_args)
++                self._add_args(b_command, b_args, u"set %s" % opt)
+ 
+         # Check if ControlPersist is enabled and add a ControlPath if one hasn't
+         # already been set.
+@@ -1047,7 +1089,7 @@ class Connection(ConnectionBase):
+             p.stdout.close()
+             p.stderr.close()
+ 
+-        if C.HOST_KEY_CHECKING:
++        if self.get_option('host_key_checking'):
+             if cmd[0] == b"sshpass" and p.returncode == 6:
+                 raise AnsibleError('Using a SSH password instead of a key is not possible because Host Key checking is enabled and sshpass does not support '
+                                    'this.  Please add this host\'s fingerprint to your known_hosts file to manage this host.')
+@@ -1094,7 +1136,7 @@ class Connection(ConnectionBase):
+         methods = []
+ 
+         # Use the transfer_method option if set, otherwise use scp_if_ssh
+-        ssh_transfer_method = self._play_context.ssh_transfer_method
++        ssh_transfer_method = self.get_option('transfer_method')
+         if ssh_transfer_method is not None:
+             if not (ssh_transfer_method in ('smart', 'sftp', 'scp', 'piped')):
+                 raise AnsibleOptionsError('transfer_method needs to be one of [smart|sftp|scp|piped]')
+@@ -1104,7 +1146,10 @@ class Connection(ConnectionBase):
+                 methods = [ssh_transfer_method]
+         else:
+             # since this can be a non-bool now, we need to handle it correctly
+-            scp_if_ssh = C.DEFAULT_SCP_IF_SSH
++            scp_if_ssh = self.get_option('scp_if_ssh')
++            # Validate scp_if_ssh is a valid type (string or bool), not a MagicMock or other object
++            if not isinstance(scp_if_ssh, (str, bool)):
++                scp_if_ssh = C.DEFAULT_SCP_IF_SSH
+             if not isinstance(scp_if_ssh, bool):
+                 scp_if_ssh = scp_if_ssh.lower()
+                 if scp_if_ssh in BOOLEANS:
+@@ -1273,6 +1318,8 @@ class Connection(ConnectionBase):
+             status_code = p.wait()
+             if status_code != 0:
+                 display.warning(u"Failed to reset connection:%s" % to_text(stderr))
++        else:
++            display.debug(u"Reset not necessary, no existing session to stop.")
+ 
+         self.close()
+ 

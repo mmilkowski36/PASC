@@ -1,0 +1,60 @@
+diff --git a/qutebrowser/qutebrowser.py b/qutebrowser/qutebrowser.py
+index d0819f832..975c2bc7c 100644
+--- a/qutebrowser/qutebrowser.py
++++ b/qutebrowser/qutebrowser.py
+@@ -56,6 +56,35 @@ import argparse  # pylint: disable=wrong-import-order
+ from qutebrowser.misc import earlyinit
+ 
+ 
++def _validate_untrusted_args(argv):
++    """Validate usage of the --untrusted-args flag.
++
++    Args:
++        argv: The argument list (typically sys.argv).
++    """
++    try:
++        idx = argv.index('--untrusted-args')
++    except ValueError:
++        return
++
++    args_after = argv[idx + 1:]
++
++    # Check for multiple arguments
++    if len(args_after) > 1:
++        raise SystemExit(
++            "Found multiple arguments ({}) after --untrusted-args, aborting.".format(
++                ' '.join(args_after)
++            )
++        )
++
++    # Check for arguments starting with dash or colon
++    for arg in args_after:
++        if arg.startswith('-') or arg.startswith(':'):
++            raise SystemExit(
++                "Found {} after --untrusted-args, aborting.".format(arg)
++            )
++
++
+ def get_argparser():
+     """Get the argparse parser."""
+     parser = argparse.ArgumentParser(prog='qutebrowser',
+@@ -87,6 +116,11 @@ def get_argparser():
+                         help="Set the base name of the desktop entry for this "
+                         "application. Used to set the app_id under Wayland. See "
+                         "https://doc.qt.io/qt-5/qguiapplication.html#desktopFileName-prop")
++    parser.add_argument('--untrusted-args',
++                        action='store_true',
++                        help="Mark all following arguments as untrusted, "
++                        "treating them as URLs or search terms, not flags "
++                        "or commands.")
+ 
+     parser.add_argument('--json-args', help=argparse.SUPPRESS)
+     parser.add_argument('--temp-basedir-restarted',
+@@ -208,6 +242,7 @@ def _unpack_json_args(args):
+ 
+ 
+ def main():
++    _validate_untrusted_args(sys.argv)
+     parser = get_argparser()
+     argv = sys.argv[1:]
+     args = parser.parse_args(argv)

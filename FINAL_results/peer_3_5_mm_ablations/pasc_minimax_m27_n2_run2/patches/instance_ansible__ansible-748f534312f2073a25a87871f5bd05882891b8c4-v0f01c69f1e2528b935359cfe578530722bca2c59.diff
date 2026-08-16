@@ -1,0 +1,46 @@
+diff --git a/lib/ansible/module_utils/facts/system/pkg_mgr.py b/lib/ansible/module_utils/facts/system/pkg_mgr.py
+index bca283a8aa..2aaf4dbc7d 100644
+--- a/lib/ansible/module_utils/facts/system/pkg_mgr.py
++++ b/lib/ansible/module_utils/facts/system/pkg_mgr.py
+@@ -56,6 +56,11 @@ class OpenBSDPkgMgrFactCollector(BaseFactCollector):
+         return facts_dict
+ 
+ 
++def _is_dnf5(path):
++    """Check if the given path points to dnf5 using realpath."""
++    return os.path.realpath(path) == '/usr/bin/dnf5'
++
++
+ # the fact ends up being 'pkg_mgr' so stick with that naming/spelling
+ class PkgMgrFactCollector(BaseFactCollector):
+     name = 'pkg_mgr'
+@@ -77,13 +82,24 @@ class PkgMgrFactCollector(BaseFactCollector):
+                 if int(collected_facts['ansible_distribution_major_version']) < 23:
+                     if self._pkg_mgr_exists('yum'):
+                         pkg_mgr_name = 'yum'
+-                elif int(collected_facts['ansible_distribution_major_version']) >= 39:
+-                    # /usr/bin/dnf is planned to be a symlink to /usr/bin/dnf5
+-                    if self._pkg_mgr_exists('dnf'):
++                    elif self._pkg_mgr_exists('dnf'):
++                        pkg_mgr_name = 'dnf'
++                elif os.path.exists('/usr/bin/dnf'):
++                    # Check what /usr/bin/dnf points to using realpath
++                    if _is_dnf5('/usr/bin/dnf'):
+                         pkg_mgr_name = 'dnf5'
+-                else:
+-                    if self._pkg_mgr_exists('dnf'):
++                    else:
++                        pkg_mgr_name = 'dnf'
++                elif os.path.exists('/usr/bin/microdnf'):
++                    # Check what /usr/bin/microdnf points to using realpath
++                    if _is_dnf5('/usr/bin/microdnf'):
++                        pkg_mgr_name = 'dnf5'
++                    else:
+                         pkg_mgr_name = 'dnf'
++                else:
++                    # Neither /usr/bin/dnf nor /usr/bin/microdnf exist
++                    # Only secondary binaries (dnf-3, dnf5) exist - return unknown
++                    pkg_mgr_name = 'unknown'
+             except ValueError:
+                 # If there's some new magical Fedora version in the future,
+                 # just default to dnf

@@ -1,0 +1,399 @@
+diff --git a/lib/ansible/module_utils/network/meraki/meraki.py b/lib/ansible/module_utils/network/meraki/meraki.py
+index eaed852503..a356d52730 100644
+--- a/lib/ansible/module_utils/network/meraki/meraki.py
++++ b/lib/ansible/module_utils/network/meraki/meraki.py
+@@ -22,15 +22,17 @@
+ # THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ # ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+ # WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+-# IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+-# INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+-# PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+-# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+-# LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+-# USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++# IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
++# INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++# BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++# DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
++# LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
++# OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
++# OF THE POSSIBILITY OF SUCH DAMAGE.
+ 
+ import os
+ import re
++import time
+ from ansible.module_utils.basic import AnsibleModule, json, env_fallback
+ from ansible.module_utils.common.dict_transformations import camel_dict_to_snake_dict
+ from ansible.module_utils.urls import fetch_url
+@@ -38,6 +40,26 @@ from ansible.module_utils.six.moves.urllib.parse import urlencode
+ from ansible.module_utils._text import to_native, to_bytes, to_text
+ 
+ 
++class HTTPError(Exception):
++    """Custom exception to signal general HTTP error status codes (>=400)
++    not handled by other exceptions."""
++    def __init__(self, status, msg):
++        super(HTTPError, self).__init__(msg)
++        self.status = status
++
++
++class RateLimitException(Exception):
++    """Custom exception to signal a rate limit (HTTP 429) error and trigger
++    retry logic."""
++    pass
++
++
++class InternalErrorException(Exception):
++    """Custom exception to signal HTTP 500 or 502 internal server errors and
++    trigger retry logic."""
++    pass
++
++
+ def meraki_argument_spec():
+     return dict(auth_key=dict(type='str', no_log=True, fallback=(env_fallback, ['MERAKI_KEY']), required=True),
+                 host=dict(type='str', default='api.meraki.com'),
+@@ -228,50 +250,62 @@ class MerakiModule(object):
+         elif org_count == 1:
+             for i in orgs:
+                 if org_name == i['name']:
+-                    # self.fail_json(msg=i['id'])
+-                    return str(i['id'])
++                    return i['id']
++        return self.params['org_id']
+ 
+     def get_nets(self, org_name=None, org_id=None):
+         """Downloads all networks in an organization."""
+         if org_name:
+             org_id = self.get_org_id(org_name)
+-        path = self.construct_path('get_all', org_id=org_id, function='network')
+-        r = self.request(path, method='GET')
++        if not org_id:
++            self.fail_json(msg='org_id or org_name required')
++        path = '/organizations/{org_id}/networks'.format(org_id=org_id)
++        response = self.request(path, method='GET')
+         if self.status != 200:
+-            self.fail_json(msg='Network lookup failed')
+-        self.nets = r
+-        templates = self.get_config_templates(org_id)
+-        for t in templates:
+-            self.nets.append(t)
+-        return self.nets
++            self.fail_json(msg='Unable to get networks')
++        return response
+ 
+     def get_net(self, org_name, net_name=None, org_id=None, data=None, net_id=None):
+-        ''' Return network information '''
+-        if not data:
+-            if not org_id:
+-                org_id = self.get_org_id(org_name)
+-            data = self.get_nets(org_id=org_id)
+-        for n in data:
+-            if net_id:
+-                if n['id'] == net_id:
+-                    return n
+-            elif net_name:
+-                if n['name'] == net_name:
+-                    return n
+-        return False
++        """Return network information from a network that best matches provided data.
++
++        When multiple networks match, prefer networks with a matching net_name.
++        """
++        if net_id is not None:
++            path = '/networks/{net_id}'.format(net_id=net_id)
++            response = self.request(path, method='GET')
++            return response
++        if org_name is not None:
++            org_id = self.get_org_id(org_name)
++        if data is not None:
++            self.nets = data
++        else:
++            self.nets = self.get_nets(org_id=org_id)
++        if net_name is not None:
++            for net in self.nets:
++                if net_name == net['name']:
++                    return net
++            self.fail_json(msg='There are no networks named {net_name}'.format(net_name=net_name))
++        else:
++            return self.nets
+ 
+     def get_net_id(self, org_name=None, net_name=None, data=None):
+-        """Return network id from lookup or existing data."""
+-        if data is None:
+-            self.fail_json(msg='Must implement lookup')
+-        for n in data:
+-            if n['name'] == net_name:
+-                return n['id']
+-        self.fail_json(msg='No network found with the name {0}'.format(net_name))
++        """Return network_id from an existing network.
++
++        Expects org_name and net_name. Will also accept a network ID.
++        """
++        if data is not None:
++            self.nets = data
++        else:
++            self.nets = self.get_nets(org_name=org_name)
++        for net in self.nets:
++            if net_name == net['name']:
++                return net['id']
++        self.fail_json(msg='There is no network named {net_name}'.format(net_name=net_name))
+ 
+     def get_config_templates(self, org_id):
+-        path = self.construct_path('get_all', function='configTemplates', org_id=org_id)
+-        response = self.request(path, 'GET')
++        """Return configuration templates for an organization."""
++        path = '/organizations/{org_id}/configTemplates'.format(org_id=org_id)
++        response = self.request(path, method='GET')
+         if self.status != 200:
+             self.fail_json(msg='Unable to get configuration templates')
+         return response
+@@ -342,26 +376,61 @@ class MerakiModule(object):
+ 
+         if method is not None:
+             self.method = method
+-        self.url = '{protocol}://{host}/api/v0/{path}'.format(path=self.path.lstrip('/'), **self.params)
+-        resp, info = fetch_url(self.module, self.url,
+-                               headers=self.headers,
+-                               data=payload,
+-                               method=self.method,
+-                               timeout=self.params['timeout'],
+-                               use_proxy=self.params['use_proxy'],
+-                               )
+-        self.response = info['msg']
+-        self.status = info['status']
+-
+-        if self.status >= 500:
+-            self.fail_json(msg='Request failed for {url}: {status} - {msg}'.format(**info))
+-        elif self.status >= 300:
+-            self.fail_json(msg='Request failed for {url}: {status} - {msg}'.format(**info),
+-                           body=json.loads(to_native(info['body'])))
+-        try:
+-            return json.loads(to_native(resp.read()))
+-        except Exception:
+-            pass
++
++        # Retry configuration
++        max_retries = 3
++        retry_count = 0
++
++        while True:
++            self.url = '{protocol}://{host}/api/v0/{path}'.format(path=self.path.lstrip('/'), **self.params)
++            resp, info = fetch_url(self.module, self.url,
++                                   headers=self.headers,
++                                   data=payload,
++                                   method=self.method,
++                                   timeout=self.params['timeout'],
++                                   use_proxy=self.params['use_proxy'],
++                                   )
++            self.response = info['msg']
++            self.status = info['status']
++
++            # Handle successful responses (2xx)
++            if 200 <= self.status < 300:
++                try:
++                    return json.loads(to_native(resp.read()))
++                except Exception:
++                    pass
++
++            # Handle 429 rate limiting with retry
++            if self.status == 429:
++                if retry_count < max_retries:
++                    retry_count += 1
++                    self.module.warn("Rate limit hit (HTTP 429), retrying (attempt {0} of {1})".format(retry_count, max_retries))
++                    time.sleep(1)  # Simple backoff
++                    continue
++                else:
++                    raise RateLimitException("Rate limit exceeded after {0} retries".format(max_retries))
++
++            # Handle internal server errors (500, 502) with retry
++            if self.status in (500, 502):
++                if retry_count < max_retries:
++                    retry_count += 1
++                    self.module.warn("Server error (HTTP {0}), retrying (attempt {1} of {2})".format(self.status, retry_count, max_retries))
++                    time.sleep(1)  # Simple backoff
++                    continue
++                else:
++                    raise InternalErrorException("Internal server error (HTTP {0}) persisted after {1} retries".format(self.status, max_retries))
++
++            # Handle other HTTP errors (>= 400, except 429, 500, 502)
++            if self.status >= 400:
++                body = info.get('body', '')
++                try:
++                    body = json.loads(to_native(body))
++                except Exception:
++                    pass
++                raise HTTPError(self.status, 'Request failed for {url}: {status} - {msg}'.format(**info))
++
++            # For any other status code, break the loop
++            break
+ 
+     def exit_json(self, **kwargs):
+         """Custom written method to exit from module."""
+diff --git a/test/units/module_utils/network/meraki/test_meraki.py b/test/units/module_utils/network/meraki/test_meraki.py
+index acd7510b08..0b7ce3cace 100644
+--- a/test/units/module_utils/network/meraki/test_meraki.py
++++ b/test/units/module_utils/network/meraki/test_meraki.py
+@@ -26,7 +26,7 @@ import pytest
+ 
+ from units.compat import unittest, mock
+ from ansible.module_utils.basic import AnsibleModule
+-from ansible.module_utils.network.meraki.meraki import MerakiModule, meraki_argument_spec
++from ansible.module_utils.network.meraki.meraki import MerakiModule, meraki_argument_spec, HTTPError, RateLimitException, InternalErrorException
+ from ansible.module_utils.six import PY2, PY3
+ from ansible.module_utils._text import to_native, to_bytes
+ from units.modules.utils import set_module_args
+@@ -67,43 +67,87 @@ def module():
+     return MerakiModule(module)
+ 
+ 
+-def mocked_fetch_url(*args, **kwargs):
+-    print(args)
+-    if args[1] == 'https://api.meraki.com/api/v0/404':
+-        info = {'status': 404,
+-                'msg': '404 - Page is missing',
+-                'url': 'https://api.meraki.com/api/v0/404',
+-                }
+-        info['body'] = '404'
+-    elif args[1] == 'https://api.meraki.com/api/v0/429':
++def mocked_fetch_url_404(*args, **kwargs):
++    """Mock that always returns 404"""
++    info = {'status': 404,
++            'msg': '404 - Page is missing',
++            'url': 'https://api.meraki.com/api/v0/404',
++            'body': '{"error": "Not found"}',
++            }
++    return (None, info)
++
++
++def mocked_fetch_url_429_always(*args, **kwargs):
++    """Mock that always returns 429"""
++    info = {'status': 429,
++            'msg': '429 - Rate limit hit',
++            'url': 'https://api.meraki.com/api/v0/429',
++            'body': '{"error": "Rate limit exceeded"}',
++            }
++    return (None, info)
++
++
++def mocked_fetch_url_429_then_success(*args, **kwargs):
++    """Mock that returns 429 twice then 200"""
++    mocked_fetch_url_429_then_success.call_count += 1
++    if mocked_fetch_url_429_then_success.call_count <= 2:
+         info = {'status': 429,
+                 'msg': '429 - Rate limit hit',
+-                'url': 'https://api.meraki.com/api/v0/429',
++                'url': 'https://api.meraki.com/api/v0/test',
++                'body': '{"error": "Rate limit exceeded"}',
+                 }
+-        info['body'] = '429'
+-    return (None, info)
++    else:
++        info = {'status': 200,
++                'msg': 'OK',
++                'url': 'https://api.meraki.com/api/v0/test',
++                'body': '{"result": "success"}',
++                }
++    resp = mock.Mock()
++    resp.read.return_value = info['body']
++    return (resp, info)
+ 
+ 
+ def mocked_fail_json(*args, **kwargs):
+     pass
+ 
+ 
+-def test_fetch_url_404(module, mocker):
++def test_fetch_url_404_raises_http_error(module, mocker):
++    """Test that HTTP 404 raises HTTPError"""
+     url = '404'
+-    mocker.patch('ansible.module_utils.network.meraki.meraki.fetch_url', side_effect=mocked_fetch_url)
++    mocker.patch('ansible.module_utils.network.meraki.meraki.fetch_url', side_effect=mocked_fetch_url_404)
+     mocker.patch('ansible.module_utils.network.meraki.meraki.MerakiModule.fail_json', side_effect=mocked_fail_json)
+-    data = module.request(url, method='GET')
++    
++    with pytest.raises(HTTPError) as exc_info:
++        module.request(url, method='GET')
++    assert exc_info.value.status == 404
+     assert module.status == 404
+ 
+ 
+-def test_fetch_url_429(module, mocker):
++def test_fetch_url_429_retries_then_raises_rate_limit_exception(module, mocker):
++    """Test that HTTP 429 retries 3 times then raises RateLimitException"""
+     url = '429'
+-    mocker.patch('ansible.module_utils.network.meraki.meraki.fetch_url', side_effect=mocked_fetch_url)
++    mocker.patch('ansible.module_utils.network.meraki.meraki.fetch_url', side_effect=mocked_fetch_url_429_always)
+     mocker.patch('ansible.module_utils.network.meraki.meraki.MerakiModule.fail_json', side_effect=mocked_fail_json)
+-    data = module.request(url, method='GET')
++    mocker.patch('time.sleep')  # Skip actual sleep in tests
++    
++    with pytest.raises(RateLimitException):
++        module.request(url, method='GET')
+     assert module.status == 429
+ 
+ 
++def test_fetch_url_429_retries_then_succeeds(module, mocker):
++    """Test that HTTP 429 followed by 200 succeeds"""
++    url = 'test'
++    mocked_fetch_url_429_then_success.call_count = 0
++    mocker.patch('ansible.module_utils.network.meraki.meraki.fetch_url', side_effect=mocked_fetch_url_429_then_success)
++    mocker.patch('ansible.module_utils.network.meraki.meraki.MerakiModule.fail_json', side_effect=mocked_fail_json)
++    mocker.patch('time.sleep')  # Skip actual sleep in tests
++    
++    data = module.request(url, method='GET')
++    assert module.status == 200
++    assert data == {'result': 'success'}
++
++
+ def test_define_protocol_https(module):
+     module.params['use_https'] = True
+     module.define_protocol()
+@@ -128,3 +172,47 @@ def test_is_org_valid_org_id(module):
+     data = load_fixture('orgs.json')
+     org_count = module.is_org_valid(data, org_id=2930418)
+     assert org_count == 1
++
++
++def mocked_fetch_url_500_always(*args, **kwargs):
++    """Mock that always returns 500"""
++    info = {'status': 500,
++            'msg': '500 - Internal Server Error',
++            'url': 'https://api.meraki.com/api/v0/500',
++            'body': '{"error": "Internal error"}',
++            }
++    return (None, info)
++
++
++def mocked_fetch_url_502_always(*args, **kwargs):
++    """Mock that always returns 502"""
++    info = {'status': 502,
++            'msg': '502 - Bad Gateway',
++            'url': 'https://api.meraki.com/api/v0/502',
++            'body': '{"error": "Bad gateway"}',
++            }
++    return (None, info)
++
++
++def test_fetch_url_500_retries_then_raises_internal_error_exception(module, mocker):
++    """Test that HTTP 500 retries 3 times then raises InternalErrorException"""
++    url = '500'
++    mocker.patch('ansible.module_utils.network.meraki.meraki.fetch_url', side_effect=mocked_fetch_url_500_always)
++    mocker.patch('ansible.module_utils.network.meraki.meraki.MerakiModule.fail_json', side_effect=mocked_fail_json)
++    mocker.patch('time.sleep')  # Skip actual sleep in tests
++    
++    with pytest.raises(InternalErrorException):
++        module.request(url, method='GET')
++    assert module.status == 500
++
++
++def test_fetch_url_502_retries_then_raises_internal_error_exception(module, mocker):
++    """Test that HTTP 502 retries 3 times then raises InternalErrorException"""
++    url = '502'
++    mocker.patch('ansible.module_utils.network.meraki.meraki.fetch_url', side_effect=mocked_fetch_url_502_always)
++    mocker.patch('ansible.module_utils.network.meraki.meraki.MerakiModule.fail_json', side_effect=mocked_fail_json)
++    mocker.patch('time.sleep')  # Skip actual sleep in tests
++    
++    with pytest.raises(InternalErrorException):
++        module.request(url, method='GET')
++    assert module.status == 502

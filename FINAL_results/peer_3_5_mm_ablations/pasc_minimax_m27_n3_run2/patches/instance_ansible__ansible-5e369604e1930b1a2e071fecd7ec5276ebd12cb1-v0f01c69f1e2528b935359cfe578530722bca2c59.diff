@@ -1,0 +1,346 @@
+diff --git a/lib/ansible/executor/process/worker.py b/lib/ansible/executor/process/worker.py
+index 4e70a342ed..0cf2a79b2c 100644
+--- a/lib/ansible/executor/process/worker.py
++++ b/lib/ansible/executor/process/worker.py
+@@ -146,6 +146,9 @@ class WorkerProcess(multiprocessing_context.Process):  # type: ignore[name-defin
+         # pr = cProfile.Profile()
+         # pr.enable()
+ 
++        # Set up queue-based display proxying for this forked worker
++        display.set_queue(self._final_q)
++
+         try:
+             # execute the task and build a TaskResult from the result
+             display.debug("running TaskExecutor() for %s/%s" % (self._host, self._task))
+diff --git a/lib/ansible/executor/task_queue_manager.py b/lib/ansible/executor/task_queue_manager.py
+index 8725a38059..def4a04433 100644
+--- a/lib/ansible/executor/task_queue_manager.py
++++ b/lib/ansible/executor/task_queue_manager.py
+@@ -58,6 +58,12 @@ class CallbackSend:
+         self.kwargs = kwargs
+ 
+ 
++class DisplaySend:
++    def __init__(self, *args, **kwargs):
++        self.args = args
++        self.kwargs = kwargs
++
++
+ class FinalQueue(multiprocessing.queues.Queue):
+     def __init__(self, *args, **kwargs):
+         kwargs['ctx'] = multiprocessing_context
+@@ -79,6 +85,12 @@ class FinalQueue(multiprocessing.queues.Queue):
+             block=False
+         )
+ 
++    def send_display(self, *args, **kwargs):
++        self.put(
++            DisplaySend(*args, **kwargs),
++            block=False
++        )
++
+ 
+ class AnsibleEndPlay(Exception):
+     def __init__(self, result):
+@@ -338,6 +350,11 @@ class TaskQueueManager:
+         self._final_q.close()
+         self._cleanup_processes()
+ 
++        # Flush stdout and stderr to ensure any buffered output is written
++        # before process termination
++        sys.stdout.flush()
++        sys.stderr.flush()
++
+     def _cleanup_processes(self):
+         if hasattr(self, '_workers'):
+             for attempts_remaining in range(C.WORKER_SHUTDOWN_POLL_COUNT - 1, -1, -1):
+@@ -438,3 +455,7 @@ class TaskQueueManager:
+                     from traceback import format_tb
+                     from sys import exc_info
+                     display.vvv('Callback Exception: \n' + ' '.join(format_tb(exc_info()[2])))
++
++    def send_display(self, *args, **kwargs):
++        """Send display messages from the strategy results loop to the display function."""
++        display.display(*args, **kwargs)
+diff --git a/lib/ansible/plugins/strategy/__init__.py b/lib/ansible/plugins/strategy/__init__.py
+index 1d703ac6a0..e9996d4b6e 100644
+--- a/lib/ansible/plugins/strategy/__init__.py
++++ b/lib/ansible/plugins/strategy/__init__.py
+@@ -41,7 +41,7 @@ from ansible.executor import action_write_locks
+ from ansible.executor.play_iterator import IteratingStates, FailedStates
+ from ansible.executor.process.worker import WorkerProcess
+ from ansible.executor.task_result import TaskResult
+-from ansible.executor.task_queue_manager import CallbackSend
++from ansible.executor.task_queue_manager import CallbackSend, DisplaySend
+ from ansible.module_utils.six import string_types
+ from ansible.module_utils._text import to_text
+ from ansible.module_utils.connection import Connection, ConnectionError
+@@ -122,6 +122,8 @@ def results_thread_main(strategy):
+                         strategy.normalize_task_result(arg)
+                         break
+                 strategy._tqm.send_callback(result.method_name, *result.args, **result.kwargs)
++            elif isinstance(result, DisplaySend):
++                strategy._tqm.send_display(*result.args, **result.kwargs)
+             elif isinstance(result, TaskResult):
+                 strategy.normalize_task_result(result)
+                 with strategy._results_lock:
+diff --git a/lib/ansible/utils/display.py b/lib/ansible/utils/display.py
+index b9d246543d..d1f0ab7b75 100644
+--- a/lib/ansible/utils/display.py
++++ b/lib/ansible/utils/display.py
+@@ -29,6 +29,7 @@ import random
+ import subprocess
+ import sys
+ import textwrap
++import threading
+ import time
+ 
+ from struct import unpack, pack
+@@ -210,6 +211,9 @@ class Display(metaclass=Singleton):
+         self._warns = {}
+         self._errors = {}
+ 
++        self._lock = threading.Lock()
++        self._final_q = None
++
+         self.b_cowsay = None
+         self.noncow = C.ANSIBLE_COW_SELECTION
+ 
+@@ -241,50 +245,78 @@ class Display(metaclass=Singleton):
+                 if os.path.exists(b_cow_path):
+                     self.b_cowsay = b_cow_path
+ 
++    def set_queue(self, queue):
++        """
++        Set the queue for proxying display calls from forked workers to the parent process.
++
++        This method must only be called from a forked worker process.
++        Raises RuntimeError if called from the parent process.
++        """
++        # On first call in parent: _parent_pid not set, store current PID
++        # On first call in forked child: _parent_pid inherited, PID differs -> OK
++        # Subsequent calls in parent: PID matches and _final_q set -> raise
++        # Subsequent calls in forked child: PID differs -> OK
++        
++        if not hasattr(self, '_parent_pid'):
++            # First call - record PID
++            self._parent_pid = os.getpid()
++        elif os.getpid() == self._parent_pid and self._final_q is not None:
++            # Same PID and queue already set = parent calling again
++            raise RuntimeError("set_queue cannot be called in the parent process")
++        
++        self._final_q = queue
++
+     def display(self, msg, color=None, stderr=False, screen_only=False, log_only=False, newline=True):
+         """ Display a message to the user
+ 
+         Note: msg *must* be a unicode string to prevent UnicodeError tracebacks.
+         """
+ 
++        # If we're in a forked worker with a queue set, send to queue instead
++        if self._final_q:
++            self._final_q.send_display(msg, color=color, stderr=stderr, screen_only=screen_only, log_only=log_only, newline=newline)
++            return
++
+         nocolor = msg
+ 
+-        if not log_only:
++        # Acquire lock in parent process for thread-safe output
++        with self._lock:
++            if not log_only:
+ 
+-            has_newline = msg.endswith(u'\n')
+-            if has_newline:
+-                msg2 = msg[:-1]
+-            else:
+-                msg2 = msg
++                has_newline = msg.endswith(u'\n')
++                if has_newline:
++                    msg2 = msg[:-1]
++                else:
++                    msg2 = msg
+ 
+-            if color:
+-                msg2 = stringc(msg2, color)
++                if color:
++                    msg2 = stringc(msg2, color)
+ 
+-            if has_newline or newline:
+-                msg2 = msg2 + u'\n'
++                if has_newline or newline:
++                    msg2 = msg2 + u'\n'
+ 
+-            msg2 = to_bytes(msg2, encoding=self._output_encoding(stderr=stderr))
+-            # Convert back to text string
+-            # We first convert to a byte string so that we get rid of
+-            # characters that are invalid in the user's locale
+-            msg2 = to_text(msg2, self._output_encoding(stderr=stderr), errors='replace')
++                msg2 = to_bytes(msg2, encoding=self._output_encoding(stderr=stderr))
++                # Convert back to text string
++                # We first convert to a byte string so that we get rid of
++                # characters that are invalid in the user's locale
++                msg2 = to_text(msg2, self._output_encoding(stderr=stderr), errors='replace')
+ 
+-            # Note: After Display() class is refactored need to update the log capture
+-            # code in 'bin/ansible-connection' (and other relevant places).
+-            if not stderr:
+-                fileobj = sys.stdout
+-            else:
+-                fileobj = sys.stderr
++                # Note: After Display() class is refactored need to update the log capture
++                # code in 'bin/ansible-connection' (and other relevant places).
++                if not stderr:
++                    fileobj = sys.stdout
++                else:
++                    fileobj = sys.stderr
+ 
+-            fileobj.write(msg2)
++                fileobj.write(msg2)
+ 
+-            try:
+-                fileobj.flush()
+-            except IOError as e:
+-                # Ignore EPIPE in case fileobj has been prematurely closed, eg.
+-                # when piping to "head -n1"
+-                if e.errno != errno.EPIPE:
+-                    raise
++                try:
++                    fileobj.flush()
++                except IOError as e:
++                    # Ignore EPIPE in case fileobj has been prematurely closed, eg.
++                    # when piping to "head -n1"
++                    if e.errno != errno.EPIPE:
++                        raise
+ 
+         if logger and not screen_only:
+             # We first convert to a byte string so that we get rid of
+diff --git a/test/units/utils/test_display.py b/test/units/utils/test_display.py
+index 4883a5becc..6b1914bb64 100644
+--- a/test/units/utils/test_display.py
++++ b/test/units/utils/test_display.py
+@@ -5,16 +5,35 @@
+ from __future__ import absolute_import, division, print_function
+ __metaclass__ = type
+ 
++import locale
++import sys
++import unicodedata
+ from unittest.mock import MagicMock
+ 
+ import pytest
+ 
+-from ansible.module_utils.six import PY3
+-from ansible.utils.display import Display, get_text_width, initialize_locale
++from ansible.utils.display import _LIBC, _MAX_INT, Display, get_text_width
++from ansible.utils.multiprocessing import context as multiprocessing_context
++
++
++@pytest.fixture
++def problematic_wcswidth_chars():
++    problematic = []
++    try:
++        locale.setlocale(locale.LC_ALL, 'C.UTF-8')
++    except Exception:
++        return problematic
++
++    candidates = set(chr(c) for c in range(sys.maxunicode) if unicodedata.category(chr(c)) == 'Cf')
++    for c in candidates:
++        if _LIBC.wcswidth(c, _MAX_INT) == -1:
++            problematic.append(c)
++
++    return problematic
+ 
+ 
+ def test_get_text_width():
+-    initialize_locale()
++    locale.setlocale(locale.LC_ALL, '')
+     assert get_text_width(u'コンニチハ') == 10
+     assert get_text_width(u'abコcd') == 6
+     assert get_text_width(u'café') == 4
+@@ -34,13 +53,15 @@ def test_get_text_width():
+     pytest.raises(TypeError, get_text_width, b'four')
+ 
+ 
+-@pytest.mark.skipif(PY3, reason='Fallback only happens reliably on py2')
+-def test_get_text_width_no_locale():
+-    pytest.raises(EnvironmentError, get_text_width, u'🚀🐮')
++def test_get_text_width_no_locale(problematic_wcswidth_chars):
++    if not problematic_wcswidth_chars:
++        pytest.skip("No problmatic wcswidth chars")
++    locale.setlocale(locale.LC_ALL, 'C.UTF-8')
++    pytest.raises(EnvironmentError, get_text_width, problematic_wcswidth_chars[0])
+ 
+ 
+ def test_Display_banner_get_text_width(monkeypatch):
+-    initialize_locale()
++    locale.setlocale(locale.LC_ALL, '')
+     display = Display()
+     display_mock = MagicMock()
+     monkeypatch.setattr(display, 'display', display_mock)
+@@ -52,14 +73,63 @@ def test_Display_banner_get_text_width(monkeypatch):
+     assert msg.endswith(stars)
+ 
+ 
+-@pytest.mark.skipif(PY3, reason='Fallback only happens reliably on py2')
+ def test_Display_banner_get_text_width_fallback(monkeypatch):
++    locale.setlocale(locale.LC_ALL, 'C.UTF-8')
+     display = Display()
+     display_mock = MagicMock()
+     monkeypatch.setattr(display, 'display', display_mock)
+ 
+-    display.banner(u'🚀🐮', color=False, cows=False)
++    display.banner(u'\U000110cd', color=False, cows=False)
+     args, kwargs = display_mock.call_args
+     msg = args[0]
+-    stars = u' %s' % (77 * u'*')
++    stars = u' %s' % (78 * u'*')
+     assert msg.endswith(stars)
++
++
++def test_Display_set_queue_parent():
++    display = Display()
++    pytest.raises(RuntimeError, display.set_queue, 'foo')
++
++
++def test_Display_set_queue_fork():
++    def test():
++        display = Display()
++        display.set_queue('foo')
++        assert display._final_q == 'foo'
++    p = multiprocessing_context.Process(target=test)
++    p.start()
++    p.join()
++    assert p.exitcode == 0
++
++
++def test_Display_display_fork():
++    def test():
++        queue = MagicMock()
++        display = Display()
++        display.set_queue(queue)
++        display.display('foo')
++        queue.send_display.assert_called_once_with(
++            'foo', color=None, stderr=False, screen_only=False, log_only=False, newline=True
++        )
++
++    p = multiprocessing_context.Process(target=test)
++    p.start()
++    p.join()
++    assert p.exitcode == 0
++
++
++def test_Display_display_lock(monkeypatch):
++    lock = MagicMock()
++    display = Display()
++    monkeypatch.setattr(display, '_lock', lock)
++    display.display('foo')
++    lock.__enter__.assert_called_once_with()
++
++
++def test_Display_display_lock_fork(monkeypatch):
++    lock = MagicMock()
++    display = Display()
++    monkeypatch.setattr(display, '_lock', lock)
++    monkeypatch.setattr(display, '_final_q', MagicMock())
++    display.display('foo')
++    lock.__enter__.assert_not_called()

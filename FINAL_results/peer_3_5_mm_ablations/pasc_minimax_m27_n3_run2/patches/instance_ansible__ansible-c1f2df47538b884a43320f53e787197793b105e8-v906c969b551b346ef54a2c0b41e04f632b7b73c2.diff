@@ -1,0 +1,878 @@
+diff --git a/lib/ansible/modules/network/f5/bigip_message_routing_route.py b/lib/ansible/modules/network/f5/bigip_message_routing_route.py
+new file mode 100644
+index 0000000000..7b691adab1
+--- /dev/null
++++ b/lib/ansible/modules/network/f5/bigip_message_routing_route.py
+@@ -0,0 +1,509 @@
++#!/usr/bin/python
++# -*- coding: utf-8 -*-
++#
++# Copyright: (c) 2019, F5 Networks Inc.
++# GNU General Public License v3.0 (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
++
++from __future__ import absolute_import, division, print_function
++__metaclass__ = type
++
++
++ANSIBLE_METADATA = {'metadata_version': '1.1',
++                    'status': ['preview'],
++                    'supported_by': 'certified'}
++
++DOCUMENTATION = r'''
++---
++module: bigip_message_routing_route
++short_description: Manages static routes for routing message protocol messages
++description:
++  - Manages static routes for routing message protocol messages.
++version_added: 2.9
++options:
++  name:
++    description:
++      - Specifies the name of the static route.
++    type: str
++    required: True
++  description:
++    description:
++      - The user defined description of the static route.
++    type: str
++  src_address:
++    description:
++      - Specifies the source address of the route.
++    type: str
++  dst_address:
++    description:
++      - Specifies the destination address of the route.
++    type: str
++  peer_selection_mode:
++    description:
++      - Specifies the method to use when selecting a peer from the provided list of peers.
++    type: str
++    choices:
++      - ratio
++      - sequential
++  peers:
++    description:
++      - Specifies a list of ltm messagerouting-router peers to use for this route.
++    type: list
++  partition:
++    description:
++      - Device partition to create route object on.
++    type: str
++    default: Common
++  state:
++    description:
++      - When C(present), ensures that the route exists.
++      - When C(absent), ensures the route is removed.
++    type: str
++    choices:
++      - present
++      - absent
++    default: present
++extends_documentation_fragment: f5
++author:
++  - Wojciech Wypior (@wojtek0806)
++'''
++
++EXAMPLES = r'''
++- name: Create a route
++  bigip_message_routing_route:
++    name: foobar
++    provider:
++      password: secret
++      server: lb.mydomain.com
++      user: admin
++  delegate_to: localhost
++'''
++
++RETURN = r'''
++description:
++  description: The user defined description of the route.
++  returned: changed
++  type: str
++  sample: Some description
++src_address:
++  description: The source address of the route.
++  returned: changed
++  type: str
++  sample: 10.10.10.10
++dst_address:
++  description: The destination address of the route.
++  returned: changed
++  type: str
++  sample: 11.11.11.11
++peer_selection_mode:
++  description: The method to use when selecting a peer.
++  returned: changed
++  type: str
++  sample: ratio
++peers:
++  description: The list of ltm messagerouting-router peers to use for this route.
++  returned: changed
++  type: list
++  sample: ['/Common/test-router']
++'''
++
++from distutils.version import LooseVersion
++from ansible.module_utils.basic import AnsibleModule
++from ansible.module_utils.basic import env_fallback
++
++try:
++    from library.module_utils.network.f5.bigip import F5RestClient
++    from library.module_utils.network.f5.common import F5ModuleError
++    from library.module_utils.network.f5.common import AnsibleF5Parameters
++    from library.module_utils.network.f5.common import f5_argument_spec
++    from library.module_utils.network.f5.common import fq_name
++except ImportError:
++    from ansible.module_utils.network.f5.bigip import F5RestClient
++    from ansible.module_utils.network.f5.common import F5ModuleError
++    from ansible.module_utils.network.f5.common import AnsibleF5Parameters
++    from ansible.module_utils.network.f5.common import f5_argument_spec
++    from ansible.module_utils.network.f5.common import fq_name
++
++
++class Parameters(AnsibleF5Parameters):
++    api_map = {
++        'sourceAddress': 'src_address',
++        'destinationAddress': 'dst_address',
++        'peerSelectionMode': 'peer_selection_mode',
++    }
++
++    api_attributes = [
++        'description',
++        'sourceAddress',
++        'destinationAddress',
++        'peerSelectionMode',
++        'peers',
++    ]
++
++    returnables = [
++        'description',
++        'src_address',
++        'dst_address',
++        'peer_selection_mode',
++        'peers',
++    ]
++
++    updatables = [
++        'description',
++        'src_address',
++        'dst_address',
++        'peer_selection_mode',
++        'peers',
++    ]
++
++
++class ApiParameters(Parameters):
++    pass
++
++
++class ModuleParameters(Parameters):
++    @property
++    def peers(self):
++        if self._values['peers'] is None:
++            return None
++        if isinstance(self._values['peers'], list):
++            if len(self._values['peers']) == 1 and self._values['peers'][0] == '':
++                return ''
++        result = [fq_name(self.partition, peer) for peer in self._values['peers']]
++        return result
++
++
++class Changes(Parameters):
++    def to_return(self):
++        result = {}
++        try:
++            for returnable in self.returnables:
++                result[returnable] = getattr(self, returnable)
++            result = self._filter_params(result)
++        except Exception:
++            pass
++        return result
++
++
++class UsableChanges(Changes):
++    pass
++
++
++class ReportableChanges(Changes):
++    pass
++
++
++class Difference(object):
++    def __init__(self, want, have=None):
++        self.want = want
++        self.have = have
++
++    def compare(self, param):
++        try:
++            result = getattr(self, param)
++            return result
++        except AttributeError:
++            return getattr(self.want, param)
++
++    @property
++    def description(self):
++        if self.want.description is None:
++            return None
++        if self.have.description is None:
++            return self.want.description
++        if self.want.description != self.have.description:
++            return self.want.description
++
++    @property
++    def src_address(self):
++        if self.want.src_address is None:
++            return None
++        if self.have.src_address is None:
++            return self.want.src_address
++        if self.want.src_address != self.have.src_address:
++            return self.want.src_address
++
++    @property
++    def dst_address(self):
++        if self.want.dst_address is None:
++            return None
++        if self.have.dst_address is None:
++            return self.want.dst_address
++        if self.want.dst_address != self.have.dst_address:
++            return self.want.dst_address
++
++    @property
++    def peers(self):
++        if self.want.peers is None:
++            return None
++        if self.have.peers is None:
++            return self.want.peers
++        if set(self.want.peers) != set(self.have.peers):
++            return self.want.peers
++
++
++class BaseManager(object):
++    def __init__(self, module, kwargs=None):
++        self.module = module
++        self.client = kwargs.get('client', None) if kwargs else None
++        self.kwarg = dict(
++            provider=dict(
++                server=dict(env='F5_SERVER', required=True),
++                user=dict(env='F5_USER', required=True),
++                password=dict(env='F5_PASSWORD', required=True, no_log=True),
++                server_port=dict(env='F5_SERVER_PORT', default=443),
++                validate_certs=dict(env='F5_VALIDATE_CERTS', default=True, type='bool'),
++            )
++        )
++        self.kwarg['provider'].update(f5_argument_spec)
++        self.want = ModuleParameters(params=self.module.params)
++        self.have = ApiParameters()
++        self.changes = UsableChanges()
++
++    def _set_changed_options(self):
++        changed = {}
++        for key in Parameters.returnables:
++            if getattr(self.want, key, None) is not None:
++                changed[key] = getattr(self.want, key)
++        if changed:
++            self.changes = UsableChanges(params=changed)
++
++    def _update_changed_options(self):
++        diff = Difference(self.want, self.have)
++        updatables = Parameters.updatables
++        changed = dict()
++        for k in updatables:
++            change = diff.compare(k)
++            if change is None:
++                continue
++            else:
++                changed[k] = change
++        if changed:
++            self.changes = UsableChanges(params=changed)
++            return True
++        return False
++
++    def should_update(self):
++        result = self._update_changed_options()
++        if result:
++            return True
++        return False
++
++    def exec_module(self):
++        changed = False
++        result = dict()
++        state = self.want.state
++
++        if state == "present":
++            changed = self.present()
++        elif state == "absent":
++            changed = self.absent()
++
++        reportable = ReportableChanges(params=self.changes.to_return())
++        changes = reportable.to_return()
++        result.update(**changes)
++        result.update(dict(changed=changed))
++        self._announce_deprecations(result)
++        return result
++
++    def _announce_deprecations(self, result):
++        warnings = result.pop('__warnings', [])
++        for warning in warnings:
++            self.module.deprecate(
++                msg=warning['msg'],
++                version=warning['version']
++            )
++
++    def exists(self):
++        uri = "https://{0}:{1}/mgmt/tm/ltm/message-routing/generic/route/{2}".format(
++            self.client.provider['server'],
++            self.client.provider['server_port'],
++            self.want.name
++        )
++        resp = self.client.api.get(uri)
++        try:
++            response = resp.json()
++        except ValueError:
++            return False
++        if resp.status == 404 or 'code' in response and response['code'] == 404:
++            return False
++        return True
++
++    def present(self):
++        if self.exists():
++            return self.update()
++        else:
++            return self.create()
++
++    def absent(self):
++        if self.exists():
++            return self.remove()
++        return False
++
++    def create(self):
++        self._set_changed_options()
++        if self.module.check_mode:
++            return True
++        self.create_on_device()
++        return True
++
++    def update(self):
++        self.have = self.read_current_from_device()
++        if not self.should_update():
++            return False
++        if self.module.check_mode:
++            return True
++        self.update_on_device()
++        return True
++
++    def remove(self):
++        if self.module.check_mode:
++            return True
++        self.remove_from_device()
++        if self.exists():
++            raise F5ModuleError("Failed to delete the resource.")
++        return True
++
++
++class GenericModuleManager(BaseManager):
++    def create_on_device(self):
++        params = self.changes.api_params()
++        params['name'] = self.want.name
++        params['partition'] = self.want.partition
++        uri = "https://{0}:{1}/mgmt/tm/ltm/message-routing/generic/route/".format(
++            self.client.provider['server'],
++            self.client.provider['server_port'],
++        )
++
++        resp = self.client.api.post(uri, json=params)
++
++        try:
++            response = resp.json()
++        except ValueError as ex:
++            raise F5ModuleError(str(ex))
++
++        if 'code' in response and response['code'] in [400, 403]:
++            if 'message' in response:
++                raise F5ModuleError(response['message'])
++            else:
++                raise F5ModuleError(resp.content)
++        return True
++
++    def update_on_device(self):
++        params = self.changes.api_params()
++        uri = "https://{0}:{1}/mgmt/tm/ltm/message-routing/generic/route/{2}".format(
++            self.client.provider['server'],
++            self.client.provider['server_port'],
++            self.want.name
++        )
++        resp = self.client.api.patch(uri, json=params)
++        try:
++            response = resp.json()
++        except ValueError as ex:
++            raise F5ModuleError(str(ex))
++
++        if 'code' in response and response['code'] == 400:
++            if 'message' in response:
++                raise F5ModuleError(response['message'])
++            else:
++                raise F5ModuleError(resp.content)
++
++    def remove_from_device(self):
++        uri = "https://{0}:{1}/mgmt/tm/ltm/message-routing/generic/route/{2}".format(
++            self.client.provider['server'],
++            self.client.provider['server_port'],
++            self.want.name
++        )
++        response = self.client.api.delete(uri)
++        if response.status == 200:
++            return True
++        raise F5ModuleError(response.content)
++
++    def read_current_from_device(self):
++        uri = "https://{0}:{1}/mgmt/tm/ltm/message-routing/generic/route/{2}".format(
++            self.client.provider['server'],
++            self.client.provider['server_port'],
++            self.want.name
++        )
++        resp = self.client.api.get(uri)
++        try:
++            response = resp.json()
++        except ValueError as ex:
++            raise F5ModuleError(str(ex))
++
++        if 'code' in response and response['code'] == 400:
++            if 'message' in response:
++                raise F5ModuleError(response['message'])
++            else:
++                raise F5ModuleError(resp.content)
++        return ApiParameters(params=response)
++
++
++class ModuleManager(object):
++    def __init__(self, module):
++        self.module = module
++        self.client = F5RestClient(**self.module.params)
++        self.kwargs = dict(client=self.client)
++
++    def version_less_than_14(self):
++        version = self.client.api.tmos_version
++        if LooseVersion(version) < LooseVersion('14.0.0'):
++            return True
++        return False
++
++    def exec_module(self):
++        if self.version_less_than_14():
++            raise F5ModuleError(
++                'Message routing is not supported on TMOS version below 14.x'
++            )
++        manager = self.get_manager('generic')
++        return manager.exec_module()
++
++    def get_manager(self, type):
++        if type == 'generic':
++            return GenericModuleManager(module=self.module, kwargs=self.kwargs)
++
++
++class ArgumentSpec(object):
++    def __init__(self):
++        self.supports_check_mode = True
++        argument_spec = dict(
++            name=dict(required=True),
++            description=dict(),
++            src_address=dict(),
++            dst_address=dict(),
++            peer_selection_mode=dict(
++                choices=['ratio', 'sequential']
++            ),
++            peers=dict(type='list'),
++            partition=dict(
++                default='Common',
++                fallback=(env_fallback, ['F5_PARTITION'])
++            ),
++            state=dict(
++                default='present',
++                choices=['present', 'absent']
++            )
++        )
++        self.argument_spec = {}
++        self.argument_spec.update(f5_argument_spec)
++        self.argument_spec.update(argument_spec)
++
++
++def main():
++    spec = ArgumentSpec()
++
++    module = AnsibleModule(
++        argument_spec=spec.argument_spec,
++        supports_check_mode=spec.supports_check_mode
++    )
++
++    try:
++        mm = ModuleManager(module=module)
++        results = mm.exec_module()
++        module.exit_json(**results)
++    except F5ModuleError as ex:
++        module.fail_json(msg=str(ex))
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/test/units/modules/network/f5/fixtures/load_ltm_message_routing_generic_route_1.json b/test/units/modules/network/f5/fixtures/load_ltm_message_routing_generic_route_1.json
+new file mode 100644
+index 0000000000..4fae52725e
+--- /dev/null
++++ b/test/units/modules/network/f5/fixtures/load_ltm_message_routing_generic_route_1.json
+@@ -0,0 +1,13 @@
++{
++    "kind": "tm:ltm:message-routing:generic:route:route",
++    "name": "test-route",
++    "partition": "Common",
++    "fullPath": "/Common/test-route",
++    "generation": 1,
++    "selfLink": "https://localhost/mgmt/tm/ltm/message-routing/generic/route/~Common~test-route?ver=14.1.0",
++    "description": "Test route",
++    "sourceAddress": "10.10.10.10",
++    "destinationAddress": "11.11.11.11",
++    "peerSelectionMode": "ratio",
++    "peers": ["/Common/peer1", "/Common/peer2"]
++}
+diff --git a/test/units/modules/network/f5/test_bigip_message_routing_route.py b/test/units/modules/network/f5/test_bigip_message_routing_route.py
+new file mode 100644
+index 0000000000..950d29f153
+--- /dev/null
++++ b/test/units/modules/network/f5/test_bigip_message_routing_route.py
+@@ -0,0 +1,338 @@
++# -*- coding: utf-8 -*-
++#
++# Copyright: (c) 2019, F5 Networks Inc.
++# GNU General Public License v3.0 (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
++
++from __future__ import (absolute_import, division, print_function)
++__metaclass__ = type
++
++import os
++import json
++import pytest
++import sys
++
++if sys.version_info < (2, 7):
++    pytestmark = pytest.mark.skip("F5 Ansible modules require Python >= 2.7")
++
++from ansible.module_utils.basic import AnsibleModule
++
++try:
++    from library.modules.bigip_message_routing_route import (
++        ApiParameters, ModuleParameters, ModuleManager, 
++        GenericModuleManager, ArgumentSpec, Changes,
++        UsableChanges, ReportableChanges, Difference, BaseManager
++    )
++    from test.units.compat import unittest
++    from test.units.compat.mock import Mock
++    from test.units.compat.mock import patch
++    from test.units.modules.utils import set_module_args
++except ImportError:
++    from ansible.modules.network.f5.bigip_message_routing_route import (
++        ApiParameters, ModuleParameters, ModuleManager,
++        GenericModuleManager, ArgumentSpec, Changes,
++        UsableChanges, ReportableChanges, Difference, BaseManager
++    )
++    from units.compat import unittest
++    from units.compat.mock import Mock
++    from units.compat.mock import patch
++    from units.modules.utils import set_module_args
++
++
++fixture_path = os.path.join(os.path.dirname(__file__), 'fixtures')
++fixture_data = {}
++
++
++def load_fixture(name):
++    path = os.path.join(fixture_path, name)
++
++    if path in fixture_data:
++        return fixture_data[path]
++
++    with open(path) as f:
++        data = f.read()
++
++    try:
++        data = json.loads(data)
++    except Exception:
++        pass
++
++    fixture_data[path] = data
++    return data
++
++
++class TestParameters(unittest.TestCase):
++    def test_module_parameters_name(self):
++        args = dict(
++            name='foo',
++            description='my description'
++        )
++
++        p = ModuleParameters(params=args)
++        assert p.name == 'foo'
++        assert p.description == 'my description'
++
++    def test_module_parameters_peers_normalized(self):
++        args = dict(
++            name='foo',
++            partition='Common',
++            peers=['peer1', 'peer2']
++        )
++
++        p = ModuleParameters(params=args)
++        assert p.peers == ['/Common/peer1', '/Common/peer2']
++
++    def test_module_parameters_peers_with_fqdn(self):
++        args = dict(
++            name='foo',
++            partition='Common',
++            peers=['/Common/peer1', '/Test/peer2']
++        )
++
++        p = ModuleParameters(params=args)
++        assert p.peers == ['/Common/peer1', '/Test/peer2']
++
++    def test_module_parameters_peers_empty_string(self):
++        args = dict(
++            name='foo',
++            partition='Common',
++            peers=['']
++        )
++
++        p = ModuleParameters(params=args)
++        assert p.peers == ''
++
++    def test_module_parameters_partition_default(self):
++        args = dict(
++            name='foo'
++        )
++
++        p = ModuleParameters(params=args)
++        assert p.partition == 'Common'
++
++    def test_api_parameters(self):
++        args = load_fixture('load_ltm_message_routing_generic_route_1.json')
++
++        p = ApiParameters(params=args)
++        assert p.name == 'test-route'
++        assert p.description == 'Test route'
++        assert p.src_address == '10.10.10.10'
++        assert p.dst_address == '11.11.11.11'
++        assert p.peer_selection_mode == 'ratio'
++        assert p.peers == ['/Common/peer1', '/Common/peer2']
++
++
++class TestChanges(unittest.TestCase):
++    def test_changes_to_return(self):
++        args = dict(
++            description='my description',
++            src_address='10.10.10.10',
++            dst_address='11.11.11.11',
++            peer_selection_mode='ratio',
++            peers=['/Common/peer1']
++        )
++
++        c = Changes(params=args)
++        result = c.to_return()
++        assert result['description'] == 'my description'
++        assert result['src_address'] == '10.10.10.10'
++        assert result['dst_address'] == '11.11.11.11'
++        assert result['peer_selection_mode'] == 'ratio'
++        assert result['peers'] == ['/Common/peer1']
++
++
++class TestDifference(unittest.TestCase):
++    def test_compare_description_different(self):
++        want = ModuleParameters(params={'description': 'new description'})
++        have = ModuleParameters(params={'description': 'old description'})
++        
++        diff = Difference(want, have)
++        assert diff.description == 'new description'
++
++    def test_compare_description_same(self):
++        want = ModuleParameters(params={'description': 'same description'})
++        have = ModuleParameters(params={'description': 'same description'})
++        
++        diff = Difference(want, have)
++        assert diff.description is None
++
++    def test_compare_description_none(self):
++        want = ModuleParameters(params={'description': None})
++        have = ModuleParameters(params={'description': 'old description'})
++        
++        diff = Difference(want, have)
++        assert diff.description is None
++
++    def test_compare_src_address_different(self):
++        want = ModuleParameters(params={'src_address': '10.10.10.10'})
++        have = ModuleParameters(params={'src_address': '10.10.10.20'})
++        
++        diff = Difference(want, have)
++        assert diff.src_address == '10.10.10.10'
++
++    def test_compare_dst_address_different(self):
++        want = ModuleParameters(params={'dst_address': '11.11.11.11'})
++        have = ModuleParameters(params={'dst_address': '11.11.11.22'})
++        
++        diff = Difference(want, have)
++        assert diff.dst_address == '11.11.11.11'
++
++    def test_compare_peers_different(self):
++        want = ModuleParameters(params={'peers': ['/Common/peer1', '/Common/peer2']})
++        have = ModuleParameters(params={'peers': ['/Common/peer3']})
++        
++        diff = Difference(want, have)
++        assert diff.peers == ['/Common/peer1', '/Common/peer2']
++
++    def test_compare_peers_same(self):
++        want = ModuleParameters(params={'peers': ['/Common/peer1']})
++        have = ModuleParameters(params={'peers': ['/Common/peer1']})
++        
++        diff = Difference(want, have)
++        assert diff.peers is None
++
++    def test_compare_description_via_compare_method(self):
++        want = ModuleParameters(params={'description': 'new description'})
++        have = ModuleParameters(params={'description': 'old description'})
++        
++        diff = Difference(want, have)
++        result = diff.compare('description')
++        assert result == 'new description'
++
++    def test_compare_nonexistent_attribute(self):
++        want = ModuleParameters(params={'name': 'test-route'})
++        have = ModuleParameters(params={'name': 'test-route'})
++        
++        diff = Difference(want, have)
++        result = diff.compare('nonexistent')
++        # compare returns None for non-existent attributes
++        assert result is None
++
++
++class TestManager(unittest.TestCase):
++
++    def setUp(self):
++        self.spec = ArgumentSpec()
++
++    def test_create_route(self, *args):
++        set_module_args(dict(
++            name='foo',
++            description='my description',
++            partition='Common',
++            provider=dict(
++                server='localhost',
++                password='password',
++                user='admin'
++            )
++        ))
++
++        module = AnsibleModule(
++            argument_spec=self.spec.argument_spec,
++            supports_check_mode=self.spec.supports_check_mode
++        )
++
++        # Override methods in the specific type of manager
++        mm = GenericModuleManager(module=module, kwargs={'client': Mock()})
++        mm.exists = Mock(side_effect=[False, True])
++        mm.create_on_device = Mock(return_value=True)
++
++        results = mm.exec_module()
++
++        assert results['changed'] is True
++        assert results['description'] == 'my description'
++
++    def test_update_route(self, *args):
++        set_module_args(dict(
++            name='foo',
++            description='updated description',
++            partition='Common',
++            provider=dict(
++                server='localhost',
++                password='password',
++                user='admin'
++            )
++        ))
++
++        module = AnsibleModule(
++            argument_spec=self.spec.argument_spec,
++            supports_check_mode=self.spec.supports_check_mode
++        )
++
++        # Override methods in the specific type of manager
++        mm = GenericModuleManager(module=module, kwargs={'client': Mock()})
++        mm.exists = Mock(side_effect=[True])
++        mm.read_current_from_device = Mock(return_value=ModuleParameters(params={
++            'name': 'foo',
++            'description': 'old description',
++            'partition': 'Common',
++            'src_address': None,
++            'dst_address': None,
++            'peer_selection_mode': None,
++            'peers': None
++        }))
++        mm.update_on_device = Mock(return_value=True)
++
++        results = mm.exec_module()
++
++        assert results['changed'] is True
++        assert results['description'] == 'updated description'
++
++    def test_remove_route(self, *args):
++        set_module_args(dict(
++            name='foo',
++            state='absent',
++            partition='Common',
++            provider=dict(
++                server='localhost',
++                password='password',
++                user='admin'
++            )
++        ))
++
++        module = AnsibleModule(
++            argument_spec=self.spec.argument_spec,
++            supports_check_mode=self.spec.supports_check_mode
++        )
++
++        # Override methods in the specific type of manager
++        mm = GenericModuleManager(module=module, kwargs={'client': Mock()})
++        mm.exists = Mock(side_effect=[True, False])
++        mm.remove_from_device = Mock(return_value=True)
++
++        results = mm.exec_module()
++
++        assert results['changed'] is True
++
++
++class TestArgumentSpec(unittest.TestCase):
++    def test_argument_spec_contains_required_params(self):
++        spec = ArgumentSpec()
++        assert 'name' in spec.argument_spec
++        assert spec.argument_spec['name'].get('required', False) is True
++
++    def test_argument_spec_contains_optional_params(self):
++        spec = ArgumentSpec()
++        assert 'description' in spec.argument_spec
++        assert 'src_address' in spec.argument_spec
++        assert 'dst_address' in spec.argument_spec
++        assert 'peer_selection_mode' in spec.argument_spec
++        assert 'peers' in spec.argument_spec
++        assert 'partition' in spec.argument_spec
++        assert 'state' in spec.argument_spec
++
++    def test_argument_spec_default_partition(self):
++        spec = ArgumentSpec()
++        assert spec.argument_spec['partition'].get('default') == 'Common'
++
++    def test_argument_spec_default_state(self):
++        spec = ArgumentSpec()
++        assert spec.argument_spec['state'].get('default') == 'present'
++
++    def test_argument_spec_peer_selection_mode_choices(self):
++        spec = ArgumentSpec()
++        choices = spec.argument_spec['peer_selection_mode'].get('choices', [])
++        assert 'ratio' in choices
++        assert 'sequential' in choices
++
++    def test_argument_spec_supports_check_mode(self):
++        spec = ArgumentSpec()
++        assert spec.supports_check_mode is True

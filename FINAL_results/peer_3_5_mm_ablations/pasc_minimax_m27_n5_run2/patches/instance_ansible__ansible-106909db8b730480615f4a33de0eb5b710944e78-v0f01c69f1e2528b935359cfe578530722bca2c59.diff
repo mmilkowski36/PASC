@@ -1,0 +1,57 @@
+diff --git a/lib/ansible/module_utils/urls.py b/lib/ansible/module_utils/urls.py
+index c90f0b78fd..7e4b905eee 100644
+--- a/lib/ansible/module_utils/urls.py
++++ b/lib/ansible/module_utils/urls.py
+@@ -33,6 +33,7 @@ import base64
+ import email.mime.application
+ import email.mime.multipart
+ import email.mime.nonmultipart
++import email.encoders
+ import email.parser
+ import email.policy
+ import email.utils
+@@ -1004,7 +1005,23 @@ def open_url(url, data=None, headers=None, method=None, use_proxy=True,
+                           unredirected_headers=unredirected_headers, decompress=decompress, ciphers=ciphers, use_netrc=use_netrc)
+ 
+ 
+-def prepare_multipart(fields):
++def set_multipart_encoding(encoding='base64'):
++    """Returns the encoder function for the specified multipart encoding.
++
++    :arg encoding: A string specifying the encoding type. Supported values
++        are 'base64' (default) and '7or8bit'.
++    :returns: A reference to the corresponding function from email.encoders.
++    :raises ValueError: If an unsupported encoding type is specified.
++    """
++    encoders_map = {
++        'base64': email.encoders.encode_base64,
++        '7or8bit': email.encoders.encode_7or8bit,
++    }
++    if encoding not in encoders_map:
++        raise ValueError("Unsupported encoding type '%s'" % encoding)
++    return encoders_map[encoding]
++
++def prepare_multipart(fields, multipart_encoding='base64'):
+     """Takes a mapping, and prepares a multipart/form-data body
+ 
+     :arg fields: Mapping
+@@ -1063,12 +1080,18 @@ def prepare_multipart(fields):
+ 
+         if not content and filename:
+             with open(to_bytes(filename, errors='surrogate_or_strict'), 'rb') as f:
+-                part = email.mime.application.MIMEApplication(f.read())
++                encoding = value.get('multipart_encoding') if isinstance(value, Mapping) else None
++                encoder = set_multipart_encoding(encoding or multipart_encoding or 'base64')
++                part = email.mime.application.MIMEApplication(f.read(), _encoder=encoder)
+                 del part['Content-Type']
+                 part.add_header('Content-Type', '%s/%s' % (main_type, sub_type))
+         else:
+             part = email.mime.nonmultipart.MIMENonMultipart(main_type, sub_type)
+             part.set_payload(to_bytes(content))
++            # Check for per-field multipart_encoding override
++            if isinstance(value, Mapping) and value.get('multipart_encoding'):
++                encoder = set_multipart_encoding(value['multipart_encoding'])
++                encoder(part)
+ 
+         part.add_header('Content-Disposition', 'form-data')
+         del part['MIME-Version']

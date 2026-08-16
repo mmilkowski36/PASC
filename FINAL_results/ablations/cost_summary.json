@@ -1,0 +1,64 @@
+{
+  "set": "swe_bench_pro_python subsample (50 instances)",
+  "model": "MiniMax-M2.7-highspeed",
+  "pricing_per_token": {
+    "input_usd_per_M": 0.3,
+    "output_usd_per_M": 1.2,
+    "source": "analyze_6way_cost.py:24 estimate"
+  },
+  "layers": {
+    "silent": {
+      "pass": 28,
+      "steps": 7552,
+      "api_calls": 7628,
+      "input_tokens": 8768387,
+      "output_tokens": 2313921,
+      "cost_usd": 5.41,
+      "cost_per_instance_usd": 0.108
+    },
+    "L1": {
+      "pass": 29,
+      "steps": 6732,
+      "api_calls": 6791,
+      "input_tokens": 8531962,
+      "output_tokens": 2018002,
+      "cost_usd": 4.98,
+      "cost_per_instance_usd": 0.1
+    },
+    "L2": {
+      "pass": 29,
+      "steps": 6602,
+      "api_calls": 6622,
+      "input_tokens": 8389014,
+      "output_tokens": 1834527,
+      "cost_usd": 4.72,
+      "cost_per_instance_usd": 0.094
+    },
+    "L3": {
+      "pass": 31,
+      "steps": 5962,
+      "api_calls": 6177,
+      "input_tokens": 8063996,
+      "output_tokens": 1819935,
+      "cost_usd": 4.6,
+      "cost_per_instance_usd": 0.092
+    }
+  },
+  "delta_vs_silent": {
+    "L1": {
+      "pass_diff": 1,
+      "steps_pct": -10.9,
+      "cost_pct": -7.4
+    },
+    "L2": {
+      "pass_diff": 1,
+      "steps_pct": -12.6,
+      "cost_pct": -12.8
+    },
+    "L3": {
+      "pass_diff": 3,
+      "steps_pct": -21.1,
+      "cost_pct": -15.0
+    }
+  }
+}

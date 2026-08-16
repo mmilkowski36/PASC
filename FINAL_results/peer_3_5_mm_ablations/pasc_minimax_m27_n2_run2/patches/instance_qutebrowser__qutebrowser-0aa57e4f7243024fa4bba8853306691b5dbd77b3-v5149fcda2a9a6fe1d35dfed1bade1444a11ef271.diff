@@ -1,0 +1,176 @@
+diff --git a/qutebrowser/browser/webengine/darkmode.py b/qutebrowser/browser/webengine/darkmode.py
+index 99bf58789..838cfdda1 100644
+--- a/qutebrowser/browser/webengine/darkmode.py
++++ b/qutebrowser/browser/webengine/darkmode.py
+@@ -86,6 +86,12 @@ Qt 6.3
+ 
+ - New IncreaseTextContrast:
+ https://chromium-review.googlesource.com/c/chromium/src/+/2893236
++
++Qt 6.4
++------
++
++- Renamed TextBrightnessThreshold to ForegroundBrightnessThreshold:
++https://chromium-review.googlesource.com/c/chromium/src/+/3780009
+ """
+ 
+ import os
+@@ -110,6 +116,7 @@ class Variant(enum.Enum):
+     qt_515_2 = enum.auto()
+     qt_515_3 = enum.auto()
+     qt_63 = enum.auto()
++    qt_64 = enum.auto()
+ 
+ 
+ # Mapping from a colors.webpage.darkmode.algorithm setting value to
+@@ -236,6 +243,18 @@ class _Definition:
+         new._settings = self._settings + (setting,)  # pylint: disable=protected-access
+         return new
+ 
++    def copy_replace_setting(self, setting: _Setting) -> '_Definition':
++        """Get a new _Definition object with a replaced setting."""
++        new_settings = []
++        for s in self._settings:
++            if s.option == setting.option:
++                new_settings.append(setting)
++            else:
++                new_settings.append(s)
++        new = copy.copy(self)
++        new._settings = tuple(new_settings)  # pylint: disable=protected-access
++        return new
++
+ 
+ # Our defaults for policy.images are different from Chromium's, so we mark it as
+ # mandatory setting.
+@@ -250,7 +269,7 @@ _DEFINITIONS: MutableMapping[Variant, _Definition] = {
+         _Setting('grayscale.all', 'Grayscale', _BOOLS),
+ 
+         _Setting('policy.page', 'PagePolicy', _PAGE_POLICIES),
+-        _Setting('threshold.text', 'TextBrightnessThreshold'),
++        _Setting('threshold.foreground', 'TextBrightnessThreshold'),
+         _Setting('threshold.background', 'BackgroundBrightnessThreshold'),
+         _Setting('grayscale.images', 'ImageGrayscale'),
+ 
+@@ -267,7 +286,7 @@ _DEFINITIONS: MutableMapping[Variant, _Definition] = {
+         _Setting('contrast', 'ContrastPercent'),
+         _Setting('grayscale.all', 'IsGrayScale', _BOOLS),
+ 
+-        _Setting('threshold.text', 'TextBrightnessThreshold'),
++        _Setting('threshold.foreground', 'TextBrightnessThreshold'),
+         _Setting('threshold.background', 'BackgroundBrightnessThreshold'),
+         _Setting('grayscale.images', 'ImageGrayScalePercent'),
+ 
+@@ -280,6 +299,11 @@ _DEFINITIONS[Variant.qt_63] = _DEFINITIONS[Variant.qt_515_3].copy_add_setting(
+     _Setting('increase_text_contrast', 'IncreaseTextContrast', _INT_BOOLS),
+ )
+ 
++# Qt 6.4 renamed TextBrightnessThreshold to ForegroundBrightnessThreshold
++_DEFINITIONS[Variant.qt_64] = _DEFINITIONS[Variant.qt_63].copy_replace_setting(
++    _Setting('threshold.foreground', 'ForegroundBrightnessThreshold'),
++)
++
+ 
+ _SettingValType = Union[str, usertypes.Unset]
+ _PREFERRED_COLOR_SCHEME_DEFINITIONS: Mapping[Variant, Mapping[_SettingValType, str]] = {
+@@ -315,7 +339,9 @@ def _variant(versions: version.WebEngineVersions) -> Variant:
+         except KeyError:
+             log.init.warning(f"Ignoring invalid QUTE_DARKMODE_VARIANT={env_var}")
+ 
+-    if versions.webengine >= utils.VersionNumber(6, 3):
++    if versions.webengine >= utils.VersionNumber(6, 4):
++        return Variant.qt_64
++    elif versions.webengine >= utils.VersionNumber(6, 3):
+         return Variant.qt_63
+     elif (versions.webengine == utils.VersionNumber(5, 15, 2) and
+             versions.chromium_major == 87):
+diff --git a/qutebrowser/config/configdata.yml b/qutebrowser/config/configdata.yml
+index c3a46e0bb..3e27dcdb8 100644
+--- a/qutebrowser/config/configdata.yml
++++ b/qutebrowser/config/configdata.yml
+@@ -3334,7 +3334,7 @@ colors.webpage.darkmode.policy.page:
+   restart: true
+   backend: QtWebEngine
+ 
+-colors.webpage.darkmode.threshold.text:
++colors.webpage.darkmode.threshold.foreground:
+   default: 256
+   type:
+     name: Int
+@@ -3349,6 +3349,9 @@ colors.webpage.darkmode.threshold.text:
+   restart: true
+   backend: QtWebEngine
+ 
++colors.webpage.darkmode.threshold.text:
++  renamed: colors.webpage.darkmode.threshold.foreground
++
+ colors.webpage.darkmode.threshold.background:
+   default: 0
+   type:
+diff --git a/tests/unit/browser/webengine/test_darkmode.py b/tests/unit/browser/webengine/test_darkmode.py
+index 53d3246d6..164ea352d 100644
+--- a/tests/unit/browser/webengine/test_darkmode.py
++++ b/tests/unit/browser/webengine/test_darkmode.py
+@@ -142,7 +142,7 @@ def test_qt_version_differences(config_stub, qversion, expected):
+      'PagePolicy', '1'),
+     ('policy.images', 'smart',
+      'ImagePolicy', '2'),
+-    ('threshold.text', 100,
++    ('threshold.foreground', 100,
+      'TextBrightnessThreshold', '100'),
+     ('threshold.background', 100,
+      'BackgroundBrightnessThreshold', '100'),
+@@ -172,6 +172,9 @@ def test_customization(config_stub, setting, value, exp_key, exp_val):
+     ('5.15.2', darkmode.Variant.qt_515_2),
+     ('5.15.3', darkmode.Variant.qt_515_3),
+     ('6.2.0', darkmode.Variant.qt_515_3),
++    ('6.3.0', darkmode.Variant.qt_63),
++    ('6.4.0', darkmode.Variant.qt_64),
++    ('6.5.0', darkmode.Variant.qt_64),
+ ])
+ def test_variant(webengine_version, expected):
+     versions = version.WebEngineVersions.from_pyqt(webengine_version)
+@@ -231,3 +234,44 @@ def test_options(configdata_init):
+ 
+         if opt.raw_backends is not None:
+             assert not opt.raw_backends['QtWebKit'], name
++
++
++@pytest.mark.parametrize('qversion, exp_key', [
++    ('5.15.2', 'TextBrightnessThreshold'),
++    ('5.15.3', 'TextBrightnessThreshold'),
++    ('6.3.0', 'TextBrightnessThreshold'),
++    ('6.4.0', 'ForegroundBrightnessThreshold'),
++    ('6.5.0', 'ForegroundBrightnessThreshold'),
++])
++def test_threshold_foreground_key(config_stub, qversion, exp_key):
++    """Test that threshold.foreground maps to the correct Chromium key based on Qt version."""
++    config_stub.val.colors.webpage.darkmode.enabled = True
++    config_stub.set_obj('colors.webpage.darkmode.threshold.foreground', 100)
++
++    versions = version.WebEngineVersions.from_pyqt(qversion)
++    darkmode_settings = darkmode.settings(versions=versions, special_flags=[])
++
++    # Find the brightness threshold setting
++    all_settings = darkmode_settings.get('blink-settings', []) + darkmode_settings.get('dark-mode-settings', [])
++    threshold_setting = None
++    for key, value in all_settings:
++        if 'BrightnessThreshold' in key or 'ForegroundBrightnessThreshold' in key:
++            threshold_setting = key
++            break
++
++    assert threshold_setting == exp_key, f"Expected {exp_key}, got {threshold_setting}"
++
++
++def test_threshold_text_renamed(configdata_init):
++    """Test that threshold.text is properly renamed to threshold.foreground."""
++    # threshold.text should be in the renamed mappings, pointing to threshold.foreground
++    assert 'colors.webpage.darkmode.threshold.text' in configdata.MIGRATIONS.renamed
++    assert configdata.MIGRATIONS.renamed['colors.webpage.darkmode.threshold.text'] == 'colors.webpage.darkmode.threshold.foreground'
++
++    # threshold.text should not exist as a standalone option
++    assert 'colors.webpage.darkmode.threshold.text' not in configdata.DATA
++
++    # threshold.foreground should exist
++    assert 'colors.webpage.darkmode.threshold.foreground' in configdata.DATA
++    opt = configdata.DATA['colors.webpage.darkmode.threshold.foreground']
++    assert opt.default == 256

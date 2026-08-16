@@ -1,0 +1,80 @@
+diff --git a/qutebrowser/misc/guiprocess.py b/qutebrowser/misc/guiprocess.py
+index f99be39fa..38602c687 100644
+--- a/qutebrowser/misc/guiprocess.py
++++ b/qutebrowser/misc/guiprocess.py
+@@ -189,6 +189,7 @@ class GUIProcess(QObject):
+         self._proc.started.connect(self._on_started)
+         self._proc.started.connect(self.started)
+         self._proc.readyRead.connect(self._on_ready_read)  # type: ignore[attr-defined]
++        self._proc.readyReadStandardError.connect(self._on_ready_read_stderr)  # type: ignore[attr-defined]
+ 
+         if additional_env is not None:
+             procenv = QProcessEnvironment.systemEnvironment()
+@@ -228,7 +229,24 @@ class GUIProcess(QObject):
+ 
+             self.stdout += text
+ 
+-        message.info(self._elide_output(self.stdout), replace=f"stdout-{self.pid}")
++        message.info(self._elide_output(self.stdout), replace=f"stdout-live-{self.pid}")
++
++    @pyqtSlot()
++    def _on_ready_read_stderr(self) -> None:
++        """Handle readyReadStandardError signal."""
++        if not self._output_messages:
++            return
++
++        # Read from stderr channel
++        stderr_data = self._proc.readAllStandardError()
++        text = self._decode_data(stderr_data)
++
++        if not text:
++            return
++
++        self.stderr += text
++
++        message.error(self._elide_output(self.stderr), replace=f"stderr-live-{self.pid}")
+ 
+     @pyqtSlot(QProcess.ProcessError)
+     def _on_error(self, error: QProcess.ProcessError) -> None:
+@@ -287,11 +305,13 @@ class GUIProcess(QObject):
+         self.stdout += self._decode_data(self._proc.readAllStandardOutput())
+ 
+         if self._output_messages:
++            # Show final summaries for all streams that produced output
+             if self.stdout:
+                 message.info(
+-                    self._elide_output(self.stdout), replace=f"stdout-{self.pid}")
++                    self._elide_output(self.stdout), replace=f"stdout-final-{self.pid}")
+             if self.stderr:
+-                message.error(self._elide_output(self.stderr))
++                message.error(
++                    self._elide_output(self.stderr), replace=f"stderr-final-{self.pid}")
+ 
+         if self.outcome.was_successful():
+             if self.verbose:
+diff --git a/tests/unit/misc/test_guiprocess.py b/tests/unit/misc/test_guiprocess.py
+index 0b707d9db..d34f4dd7b 100644
+--- a/tests/unit/misc/test_guiprocess.py
++++ b/tests/unit/misc/test_guiprocess.py
+@@ -171,16 +171,16 @@ def test_start_output_message(proc, qtbot, caplog, message_mock, py_proc,
+ 
+     if stdout and stderr:
+         stdout_msg = message_mock.messages[0]
+-        stderr_msg = message_mock.messages[-1]
+-        msg_count = 3  # stdout is reported twice (once live)
++        stderr_msg = message_mock.messages[3]  # Last of 4 messages
++        msg_count = 4  # Both streams reported twice (live + final)
+     elif stdout:
+         stdout_msg = message_mock.messages[0]
+         stderr_msg = None
+-        msg_count = 2  # stdout is reported twice (once live)
++        msg_count = 2  # stdout is reported twice (live + final)
+     elif stderr:
+         stdout_msg = None
+-        stderr_msg = message_mock.messages[0]
+-        msg_count = 1
++        stderr_msg = message_mock.messages[1]  # Second of 2 messages
++        msg_count = 2  # stderr is reported twice (live + final)
+     else:
+         stdout_msg = None
+         stderr_msg = None

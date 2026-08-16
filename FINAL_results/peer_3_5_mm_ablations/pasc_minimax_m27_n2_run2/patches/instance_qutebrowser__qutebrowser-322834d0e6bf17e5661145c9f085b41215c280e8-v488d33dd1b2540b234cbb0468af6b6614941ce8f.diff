@@ -1,0 +1,142 @@
+diff --git a/qutebrowser/misc/earlyinit.py b/qutebrowser/misc/earlyinit.py
+index 08d0af474..1554a968c 100644
+--- a/qutebrowser/misc/earlyinit.py
++++ b/qutebrowser/misc/earlyinit.py
+@@ -136,6 +136,30 @@ def init_faulthandler(fileobj=sys.__stderr__):
+         # pylint: enable=no-member,useless-suppression
+ 
+ 
++
++def check_qt_available(info):
++    """Check if a Qt wrapper is importable based on the provided SelectionInfo.
++
++    Validates that a Qt wrapper is importable. If none is importable, raises
++    NoWrapperAvailableError with a message starting with "No Qt wrapper was importable."
++    followed by two blank lines and then the stringified SelectionInfo.
++
++    Args:
++        info: SelectionInfo object containing info about available wrappers.
++
++    Raises:
++        NoWrapperAvailableError: If no Qt wrapper is importable.
++    """
++    from qutebrowser.qt import machinery
++
++    # Check if any wrapper is importable
++    pyqt5_available = info.pyqt5 == "success"
++    pyqt6_available = info.pyqt6 == "success"
++
++    if not (pyqt5_available or pyqt6_available):
++        raise machinery.NoWrapperAvailableError(info)
++
++
+ def check_pyqt():
+     """Check if PyQt core modules (QtCore/QtWidgets) are installed."""
+     from qutebrowser.qt import machinery
+diff --git a/qutebrowser/qt/machinery.py b/qutebrowser/qt/machinery.py
+index d7f3953b9..59e42c1d9 100644
+--- a/qutebrowser/qt/machinery.py
++++ b/qutebrowser/qt/machinery.py
+@@ -47,6 +47,19 @@ class UnknownWrapper(Error):
+     """
+ 
+ 
++class NoWrapperAvailableError(Error, ImportError):
++
++    """Raised when no Qt wrapper is importable.
++
++    Subclasses ImportError for backwards compatibility.
++    """
++
++    def __init__(self, info: 'SelectionInfo') -> None:
++        self.info = info
++        message = f"No Qt wrapper was importable.\n\n{info}\n\n"
++        super().__init__(message)
++
++
+ class SelectionReason(enum.Enum):
+ 
+     """Reasons for selecting a Qt wrapper."""
+@@ -83,8 +96,13 @@ class SelectionInfo:
+         """Set the outcome for a module import."""
+         setattr(self, name.lower(), outcome)
+ 
+-    def __str__(self) -> str:
+-        lines = ["Qt wrapper:"]
++    def _short_form(self) -> str:
++        """Return the short string representation."""
++        return f"Qt wrapper: {self.wrapper} (via {self.reason.value})"
++
++    def _verbose_form(self) -> str:
++        """Return the verbose string representation."""
++        lines = ["Qt wrapper info:"]
+         if self.pyqt5 is not None:
+             lines.append(f"PyQt5: {self.pyqt5}")
+         if self.pyqt6 is not None:
+@@ -93,6 +111,13 @@ class SelectionInfo:
+         lines.append(f"selected: {self.wrapper} (via {self.reason.value})")
+         return "\n".join(lines)
+ 
++    def __str__(self) -> str:
++        # Use short form if PyQt5 or PyQt6 is missing (indicating incomplete info)
++        # Only use verbose form if BOTH pyqt5 and pyqt6 have values
++        if self.pyqt5 is None or self.pyqt6 is None:
++            return self._short_form()
++        return self._verbose_form()
++
+ 
+ def _autoselect_wrapper() -> SelectionInfo:
+     """Autoselect a Qt wrapper.
+@@ -106,16 +131,15 @@ def _autoselect_wrapper() -> SelectionInfo:
+         try:
+             importlib.import_module(wrapper)
+         except ImportError as e:
+-            info.set_module(wrapper, str(e))
++            info.set_module(wrapper, f"{type(e).__name__}: {e}")
+             continue
+ 
+         info.set_module(wrapper, "success")
+         info.wrapper = wrapper
+         return info
+ 
+-    # FIXME return a SelectionInfo here instead so we can handle this in earlyinit?
+-    wrappers = ", ".join(WRAPPERS)
+-    raise Error(f"No Qt wrapper found, tried {wrappers}")
++    # No wrapper was importable - raise NoWrapperAvailableError with the info
++    raise NoWrapperAvailableError(info)
+ 
+ 
+ def _select_wrapper(args: Optional[argparse.Namespace]) -> SelectionInfo:
+@@ -176,7 +200,7 @@ IS_PYSIDE: bool
+ _initialized = False
+ 
+ 
+-def init(args: Optional[argparse.Namespace] = None) -> None:
++def init(args: Optional[argparse.Namespace] = None) -> SelectionInfo:
+     """Initialize Qt wrapper globals.
+ 
+     There is two ways how this function can be called:
+@@ -191,6 +215,8 @@ def init(args: Optional[argparse.Namespace] = None) -> None:
+       qutebrowser module can be imported without having to worry about machinery.init().
+       This is useful for e.g. tests or manual interactive usage of the qutebrowser code.
+       In this case, `args` will be None.
++
++    Returns the INFO SelectionInfo object constructed during initialization.
+     """
+     global INFO, USE_PYQT5, USE_PYQT6, USE_PYSIDE6, IS_QT5, IS_QT6, \
+         IS_PYQT, IS_PYSIDE, _initialized
+@@ -199,7 +225,7 @@ def init(args: Optional[argparse.Namespace] = None) -> None:
+         # Implicit initialization can happen multiple times
+         # (all subsequent calls are a no-op)
+         if _initialized:
+-            return
++            return INFO
+     else:
+         # Explicit initialization can happen exactly once, and if it's used, there
+         # should not be any implicit initialization (qutebrowser.qt imports) before it.
+@@ -224,3 +250,5 @@ def init(args: Optional[argparse.Namespace] = None) -> None:
+     IS_PYSIDE = USE_PYSIDE6
+     assert IS_QT5 ^ IS_QT6
+     assert IS_PYQT ^ IS_PYSIDE
++
++    return INFO

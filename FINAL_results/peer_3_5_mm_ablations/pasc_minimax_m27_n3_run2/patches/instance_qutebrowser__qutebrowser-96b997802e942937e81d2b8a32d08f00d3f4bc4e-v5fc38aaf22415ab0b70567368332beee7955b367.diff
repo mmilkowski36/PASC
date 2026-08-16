@@ -1,0 +1,71 @@
+diff --git a/qutebrowser/utils/utils.py b/qutebrowser/utils/utils.py
+index 31ff5bf50..76318dd40 100644
+--- a/qutebrowser/utils/utils.py
++++ b/qutebrowser/utils/utils.py
+@@ -773,3 +773,66 @@ def libgl_workaround() -> None:
+     libgl = ctypes.util.find_library("GL")
+     if libgl is not None:  # pragma: no branch
+         ctypes.CDLL(libgl, mode=ctypes.RTLD_GLOBAL)
++
++
++def parse_duration(duration: str) -> int:
++    """Parse a duration string and return the total duration in milliseconds.
++
++    Accepts:
++    - Plain integers (interpreted as seconds)
++    - Duration strings with units: h (hours), m (minutes), s (seconds)
++
++    Units can appear in any order. Returns -1 for invalid inputs such as
++    negatives, fractions, or malformed/duplicate units.
++
++    Args:
++        duration: The duration string to parse.
++
++    Returns:
++        The duration in milliseconds, or -1 for invalid inputs.
++    """
++    if not duration:
++        return -1
++
++    # Check for negative values
++    if duration.startswith('-'):
++        return -1
++
++    # Check for fractional values
++    if '.' in duration:
++        return -1
++
++    # If it's just a plain integer, treat as seconds
++    if duration.isdigit():
++        return int(duration) * 1000
++
++    # Parse units (h, m, s)
++    total_ms = 0
++    seen_units = set()
++
++    # Match patterns like "1h", "30s", "2m"
++    pattern = re.compile(r'(\d+)([hms])')
++    matches = pattern.findall(duration)
++
++    for num, unit in matches:
++        if unit in seen_units:
++            return -1
++        seen_units.add(unit)
++        value = int(num)
++        if unit == 'h':
++            total_ms += value * 3600 * 1000
++        elif unit == 'm':
++            total_ms += value * 60 * 1000
++        elif unit == 's':
++            total_ms += value * 1000
++
++    # Check that we parsed something and the entire string was valid
++    if not matches:
++        return -1
++    
++    # Calculate the total length of all matched parts
++    matched_length = sum(len(num) + len(unit) for num, unit in matches)
++    if matched_length != len(duration):
++        return -1
++
++    return total_ms

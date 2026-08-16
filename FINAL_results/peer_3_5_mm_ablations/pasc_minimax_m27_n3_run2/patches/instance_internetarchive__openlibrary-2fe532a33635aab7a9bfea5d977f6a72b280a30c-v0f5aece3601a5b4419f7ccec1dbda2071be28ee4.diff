@@ -1,0 +1,42 @@
+diff --git a/openlibrary/core/vendors.py b/openlibrary/core/vendors.py
+index da5748e14..ea99018a9 100644
+--- a/openlibrary/core/vendors.py
++++ b/openlibrary/core/vendors.py
+@@ -244,6 +244,21 @@ class AmazonAPI:
+             and getattr(item_info.classifications, 'product_group')
+             and item_info.classifications.product_group.display_value
+         )
++
++        # Extract languages from the product
++        languages_attr = getattr(product, "languages", None)
++        languages = []
++        if languages_attr and hasattr(languages_attr, "display_values"):
++            seen_languages = set()
++            for lang_entry in languages_attr.display_values:
++                if (
++                    getattr(lang_entry, "type", "") != "Original Language"
++                    and hasattr(lang_entry, "display_value")
++                ):
++                    lang_value = lang_entry.display_value
++                    if lang_value and lang_value not in seen_languages:
++                        seen_languages.add(lang_value)
++                        languages.append(lang_value)
+         try:
+             publish_date = (
+                 edition_info
+@@ -314,6 +329,7 @@ class AmazonAPI:
+                     item_info.classifications.binding, 'display_value', ''
+                 ).lower()
+             ),
++            'languages': languages,
+         }
+ 
+         if is_dvd(book):
+@@ -491,6 +507,7 @@ def clean_amazon_metadata_for_load(metadata: dict) -> dict:
+         'isbn_10',
+         'isbn_13',
+         'physical_format',
++        'languages',
+     ]
+     conforming_metadata = {}
+     for k in conforming_fields:

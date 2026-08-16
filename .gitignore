@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+.env
+.env.local
+.DS_Store
+.vscode/
+.idea/
+runs/
+dist/
+build/
+*.egg-info/
+.venv/
+venv/
+
+# Editor backups and OS download artifacts (kept on disk, excluded from the repo)
+*.bak
+*Zone.Identifier*
+*~

@@ -1,0 +1,23 @@
+{
+  "config": "ablations/L1_n50",
+  "model": "MiniMax-M2.7-highspeed",
+  "set": "swe_bench_pro_python subsample (50 instances)",
+  "instances": 50,
+  "trajectories": 100,
+  "steps": 6732,
+  "api_calls": 6791,
+  "input_tokens": 8531962,
+  "output_tokens": 2018002,
+  "cost_usd_total": 4.9812,
+  "cost_per_instance_usd": 0.0996,
+  "tokens_per_instance": {
+    "input": 170639.2,
+    "output": 40360.0
+  },
+  "pricing_per_token": {
+    "input": 3e-07,
+    "output": 1.2e-06
+  },
+  "pass": 29,
+  "cost_per_pass_usd": 0.1718
+}

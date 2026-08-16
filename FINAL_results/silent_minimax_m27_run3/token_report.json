@@ -1,0 +1,42 @@
+{
+  "config": "silent_minimax_m27_run3",
+  "model": "MiniMax-M2.7",
+  "set": "swe_bench_pro_python (266) \u2014 silent shared 2-agent (peer-feed off), MM-2.7 temp=0",
+  "instances": 266,
+  "trajectories": 532,
+  "steps": 39484,
+  "api_calls": 39621,
+  "input_tokens": 41621954,
+  "output_tokens": 13606996,
+  "cached_input_tokens": 0,
+  "cost_usd_total_reported_by_trajectories": 28.815,
+  "cost_per_instance_usd_reported_by_trajectories": 0.1083,
+  "cost_per_pass_usd_reported_by_trajectories": 0.2167,
+  "cost_dashboard_estimate_x3_74": 107.768,
+  "note_billed_higher": "MiniMax dashboard observed ~3.74\u00d7 higher billing than visible trajectory tokens.",
+  "tokens_per_instance": {
+    "input": 156473.5,
+    "output": 51154.1,
+    "cached_input": 0.0
+  },
+  "pricing_per_token": {
+    "input": 3e-07,
+    "output": 1.2e-06,
+    "cache_read": 6e-08,
+    "cache_write": 3.75e-07
+  },
+  "pass": 133,
+  "pass_pct": 50.0,
+  "notes": {
+    "merged_from": [
+      "mm76run2/silent_minimax_m27_run3_76 (76 instances)",
+      "runs/silent_minimax_m27_remaining_190 + eval_results_silent_minimax_m27_remaining_190 (190 instances)"
+    ],
+    "merge_policy": "76 + 190 disjoint key union \u2192 full 266.",
+    "eval_reconstruction": "190-set eval got stuck before writing eval_results.json. Reconstructed from per-instance _output.json + raw CSV fail_to_pass/pass_to_pass intersection.",
+    "missing_output_json_count_190": 1,
+    "missing_output_json_instances": [
+      "instance_ansible__ansible-de5858f48dc9e1ce9117034e0d7e76806f420ca8-v1055803c3a812189a1133297f7f5468579283f86"
+    ]
+  }
+}

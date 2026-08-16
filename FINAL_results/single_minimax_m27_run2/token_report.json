@@ -1,0 +1,47 @@
+{
+  "config": "single_minimax_m27_run2",
+  "model": "MiniMax-M2.7-highspeed",
+  "set": "swe_bench_pro_python (266) \u2014 combined 76 + 190 single-agent runs at temp=0",
+  "instances": 266,
+  "trajectories": 266,
+  "steps": 17511,
+  "api_calls": 17511,
+  "input_tokens": 22083241,
+  "output_tokens": 4276435,
+  "cost_usd_total": 11.7567,
+  "cost_per_instance_usd": 0.0442,
+  "tokens_per_instance": {
+    "input": 83019.7,
+    "output": 16076.8
+  },
+  "pricing_per_token": {
+    "input": 3e-07,
+    "output": 1.2e-06
+  },
+  "pass": 137,
+  "cost_per_pass_usd": 0.0858,
+  "parts": {
+    "first_76": {
+      "instances": 76,
+      "pass": 45,
+      "input_tokens": 6087448,
+      "output_tokens": 1093085,
+      "api_calls": 4908,
+      "cost_usd": 3.1379
+    },
+    "second_190": {
+      "instances": 190,
+      "pass": 92,
+      "input_tokens": 15995793,
+      "output_tokens": 3183350,
+      "api_calls": 12603,
+      "cost_usd": 8.6188
+    }
+  },
+  "notes": {
+    "stuck_instances_marked_fail": [
+      "instance_ansible__ansible-395e5e20fab9cad517243372fa3c3c5d9e09ab2a-v7eee2454f617569fd6889f2211f75bc02a35f9f8"
+    ],
+    "pricing_source": "MiniMax-M2.7 list price; cache columns ($0.06 read / $0.375 write) NOT applied because trajectories report only input/output (no cache breakdown)."
+  }
+}

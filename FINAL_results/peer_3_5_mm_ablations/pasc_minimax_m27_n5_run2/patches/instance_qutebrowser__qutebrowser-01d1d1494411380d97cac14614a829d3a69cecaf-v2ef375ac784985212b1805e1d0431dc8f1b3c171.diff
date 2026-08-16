@@ -1,0 +1,47 @@
+diff --git a/qutebrowser/utils/version.py b/qutebrowser/utils/version.py
+index b54e582f9..77f12c976 100644
+--- a/qutebrowser/utils/version.py
++++ b/qutebrowser/utils/version.py
+@@ -325,12 +325,18 @@ class ModuleInfo:
+             return None
+         return version < self.min_version
+ 
++    def _reset_cache(self) -> None:
++        """Reset cached module-version detection for this module."""
++        self._installed = False
++        self._version = None
++        self._initialized = False
++
+ 
+ MODULE_INFO: Mapping[str, ModuleInfo] = collections.OrderedDict([
+     (name, ModuleInfo(name, version_attributes, min_version))
+     for (name, version_attributes, min_version) in
+     (
+-        ('sip', ('SIP_VERSION_STR'), None),
++        ('sip', ('SIP_VERSION_STR',), None),
+         ('colorama', ('VERSION', '__version__'), None),
+         ('pypeg2', ('__version__',), None),
+         ('jinja2', ('__version__',), None),
+diff --git a/tests/unit/utils/test_version.py b/tests/unit/utils/test_version.py
+index c76a22e56..adcc264be 100644
+--- a/tests/unit/utils/test_version.py
++++ b/tests/unit/utils/test_version.py
+@@ -619,6 +619,9 @@ def import_fake(monkeypatch):
+     monkeypatch.setattr('builtins.__import__', fake.fake_import)
+     monkeypatch.setattr(version.importlib, 'import_module',
+                         fake.fake_importlib_import)
++    # Reset the cache for all ModuleInfo objects so tests can re-initialize
++    for mod_info in version.MODULE_INFO.values():
++        mod_info._reset_cache()
+     return fake
+ 
+ 
+@@ -697,7 +700,7 @@ class TestModuleVersions:
+             name: The name of the module to check.
+             has_version: Whether a __version__ attribute is expected.
+         """
+-        if name == 'cssutils':
++        if name in ("adblock", "cssutils"):
+             pytest.importorskip(name)
+         module = importlib.import_module(name)
+         assert hasattr(module, '__version__') == has_version

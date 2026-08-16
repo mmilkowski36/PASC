@@ -1,0 +1,133 @@
+diff --git a/qutebrowser/browser/webengine/darkmode.py b/qutebrowser/browser/webengine/darkmode.py
+index e332e5c06..2bdf6ffcd 100644
+--- a/qutebrowser/browser/webengine/darkmode.py
++++ b/qutebrowser/browser/webengine/darkmode.py
+@@ -107,6 +107,14 @@ Qt 6.5
+ 
+ - IncreaseTextContrast removed:
+   https://chromium-review.googlesource.com/c/chromium/src/+/3821841
++
++Qt 6.6
++------
++
++- New ImageClassifierPolicy:
++  https://chromium-review.googlesource.com/c/chromium/src/+/4519683
++
++  Allows choosing between ML-based (0) and simpler (1) classifier.
+ """
+ 
+ import os
+@@ -131,6 +139,7 @@ class Variant(enum.Enum):
+     qt_515_2 = enum.auto()
+     qt_515_3 = enum.auto()
+     qt_64 = enum.auto()
++    qt_66 = enum.auto()
+ 
+ 
+ # Mapping from a colors.webpage.darkmode.algorithm setting value to
+@@ -154,11 +163,19 @@ _ALGORITHMS_NEW = {
+ # Chromium's DarkModeImagePolicy enum values.
+ # Values line up with dark_mode_settings.h for 5.15.3+.
+ _IMAGE_POLICIES = {
++    'smart-simple': 2,  # kFilterSmart with simple classifier on Qt 6.6+
+     'always': 0,  # kFilterAll
+     'never': 1,  # kFilterNone
+     'smart': 2,  # kFilterSmart
+ }
+ 
++# Mapping from a colors.webpage.darkmode.policy.images setting value to
++# Chromium's DarkModeImageClassifierPolicy enum values (Qt 6.6+).
++_IMAGE_CLASSIFIER_POLICIES = {
++    'smart': 0,  # ML-based classifier
++    'smart-simple': 1,  # Simpler non-ML classifier
++}
++
+ # Mapping from a colors.webpage.darkmode.policy.page setting value to
+ # Chromium's DarkModePagePolicy enum values.
+ _PAGE_POLICIES = {
+@@ -312,6 +329,12 @@ _DEFINITIONS[Variant.qt_64] = _DEFINITIONS[Variant.qt_515_3].copy_replace_settin
+ )
+ 
+ 
++# Qt 6.6 adds ImageClassifierPolicy to choose between ML-based and simpler classifier.
++_DEFINITIONS[Variant.qt_66] = _DEFINITIONS[Variant.qt_64].copy_add_setting(
++    _Setting('policy.images', 'ImageClassifierPolicy', _IMAGE_CLASSIFIER_POLICIES),
++)
++
++
+ _SettingValType = Union[str, usertypes.Unset]
+ _PREFERRED_COLOR_SCHEME_DEFINITIONS: Mapping[Variant, Mapping[_SettingValType, str]] = {
+     Variant.qt_515_2: {
+@@ -333,6 +356,11 @@ _PREFERRED_COLOR_SCHEME_DEFINITIONS: Mapping[Variant, Mapping[_SettingValType, s
+     Variant.qt_64: {
+         "dark": "0",
+         "light": "1",
++    },
++
++    Variant.qt_66: {
++        "dark": "0",
++        "light": "1",
+     }
+ }
+ 
+@@ -346,6 +374,8 @@ def _variant(versions: version.WebEngineVersions) -> Variant:
+         except KeyError:
+             log.init.warning(f"Ignoring invalid QUTE_DARKMODE_VARIANT={env_var}")
+ 
++    if versions.webengine >= utils.VersionNumber(6, 6):
++        return Variant.qt_66
+     if versions.webengine >= utils.VersionNumber(6, 4):
+         return Variant.qt_64
+     elif (versions.webengine == utils.VersionNumber(5, 15, 2) and
+@@ -398,7 +428,19 @@ def settings(
+ 
+     definition = _DEFINITIONS[variant]
+ 
++    # For Qt 6.6+, handle ImageClassifierPolicy specially since it should
++    # only be emitted for 'smart' and 'smart-simple' image policies.
++    classifier_policy_key = None
++    for switch_name, setting in list(definition.prefixed_settings()):
++        if setting.option == 'policy.images' and setting.mapping == _IMAGE_CLASSIFIER_POLICIES:
++            classifier_policy_key = (switch_name, setting.chromium_key)
++            break
++
+     for switch_name, setting in definition.prefixed_settings():
++        # Skip ImageClassifierPolicy here, we'll handle it separately
++        if (switch_name, setting.chromium_key) == classifier_policy_key:
++            continue
++
+         # To avoid blowing up the commandline length, we only pass modified
+         # settings to Chromium, as our defaults line up with Chromium's.
+         # However, we always pass enabled/algorithm to make sure dark mode gets
+@@ -411,4 +453,17 @@ def settings(
+ 
+         result[switch_name].append(setting.chromium_tuple(value))
+ 
++    # Emit ImageClassifierPolicy only for smart/smart-simple on Qt 6.6+
++    if classifier_policy_key is not None:
++        classifier_switch, classifier_key = classifier_policy_key
++        # Find the original setting to get chromium_tuple method
++        for switch_name, setting in definition.prefixed_settings():
++            if (switch_name, setting.chromium_key) == classifier_policy_key:
++                image_policy_value = config.instance.get(
++                    'colors.webpage.darkmode.policy.images',
++                    fallback=True)
++                if image_policy_value in _IMAGE_CLASSIFIER_POLICIES:
++                    result[classifier_switch].append(setting.chromium_tuple(image_policy_value))
++                break
++
+     return result
+diff --git a/qutebrowser/config/configdata.yml b/qutebrowser/config/configdata.yml
+index 51c68816b..7325e7c79 100644
+--- a/qutebrowser/config/configdata.yml
++++ b/qutebrowser/config/configdata.yml
+@@ -3298,6 +3298,9 @@ colors.webpage.darkmode.policy.images:
+       - never: Never apply dark mode filter to any images.
+       - smart: "Apply dark mode based on image content. Not available with Qt
+         5.15.0."
++      - smart-simple: "Use a simpler non-ML classifier for dark mode image
++        classification. Only effective on QtWebEngine 6.6+; behaves like
++        \"smart\" on older versions."
+   desc: >-
+       Which images to apply dark mode to.
+ 

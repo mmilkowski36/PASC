@@ -1,0 +1,35 @@
+diff --git a/lib/ansible/utils/collection_loader/_collection_finder.py b/lib/ansible/utils/collection_loader/_collection_finder.py
+index 70e2d1038e..a562b76172 100644
+--- a/lib/ansible/utils/collection_loader/_collection_finder.py
++++ b/lib/ansible/utils/collection_loader/_collection_finder.py
+@@ -59,6 +59,11 @@ _VALID_IDENTIFIER_STRING_REGEX = re.compile(
+     ''.join((_VALID_IDENTIFIER_REGEX, r'\Z')),
+ )
+ 
++try:
++    from importlib.machinery import FileFinder
++except ImportError:
++    FileFinder = None
++
+ 
+ try:  # NOTE: py3/py2 compat
+     # py2 mypy can't deal with try/excepts
+@@ -299,11 +304,15 @@ class _AnsiblePathHookFinder:
+     def find_module(self, fullname, path=None):
+         # we ignore the passed in path here- use what we got from the path hook init
+         finder = self._get_finder(fullname)
+-        if finder is not None:
+-            return finder.find_module(fullname, path=[self._pathctx])
+-        else:
++        if finder is None:
+             return None
+ 
++        # FileFinder.find_module does not accept a path argument, but other finders do
++        if FileFinder is not None and isinstance(finder, FileFinder):
++            return finder.find_module(fullname)
++        else:
++            return finder.find_module(fullname, path=[self._pathctx])
++
+     def find_spec(self, fullname, target=None):
+         split_name = fullname.split('.')
+         toplevel_pkg = split_name[0]

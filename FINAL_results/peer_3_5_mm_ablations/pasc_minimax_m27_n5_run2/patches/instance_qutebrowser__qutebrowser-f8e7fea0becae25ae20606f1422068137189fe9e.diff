@@ -1,0 +1,116 @@
+diff --git a/qutebrowser/config/configdata.yml b/qutebrowser/config/configdata.yml
+index e8eba9de3..104275ea7 100644
+--- a/qutebrowser/config/configdata.yml
++++ b/qutebrowser/config/configdata.yml
+@@ -385,6 +385,23 @@ qt.workarounds.locale:
+     However, It is expected that distributions shipping QtWebEngine 5.15.3
+     follow up with a proper fix soon, so it is disabled by default.
+ 
++qt.workarounds.disable_accelerated_2d_canvas:
++  type:
++    name: String
++    valid_values:
++      - always: Always disable the accelerated 2D canvas.
++      - auto: Disable the accelerated 2D canvas when using Qt 6 with
++            Chromium below 111.
++      - never: Never disable the accelerated 2D canvas.
++  default: auto
++  backend: QtWebEngine
++  restart: true
++  desc: >-
++    When to disable the accelerated 2D canvas.
++
++    Disabling this can work around rendering issues on some systems
++    (e.g., Google Sheets, PDF.js with Intel graphics).
++
+ ## auto_save
+ 
+ auto_save.interval:
+@@ -4066,3 +4083,4 @@ logging.level.console:
+   desc: >-
+     Level for console (stdout/stderr) logs.
+     Ignored if the `--loglevel` or `--debug` CLI flags are used.
++
+diff --git a/qutebrowser/config/qtargs.py b/qutebrowser/config/qtargs.py
+index 7513554b3..6e058184b 100644
+--- a/qutebrowser/config/qtargs.py
++++ b/qutebrowser/config/qtargs.py
+@@ -231,6 +231,34 @@ def _get_lang_override(
+     return 'en-US'
+ 
+ 
++
++def _get_disable_accelerated_2d_canvas(versions: version.WebEngineVersions) -> Optional[str]:
++    """Determine whether to disable the accelerated 2D canvas feature.
++    
++    Args:
++        versions: The WebEngineVersions to check.
++        
++    Returns:
++        '--disable-accelerated-2d-canvas' if the feature should be disabled,
++        None otherwise.
++    """
++    setting = config.val.qt.workarounds.disable_accelerated_2d_canvas
++    
++    if setting == 'always':
++        return '--disable-accelerated-2d-canvas'
++    
++    if setting == 'never':
++        return None
++    
++    # 'auto' mode: disable when Qt 6 and Chromium major < 111
++    if setting == 'auto':
++        if versions.webengine >= utils.VersionNumber(6):
++            if versions.chromium_major is not None and versions.chromium_major < 111:
++                return '--disable-accelerated-2d-canvas'
++    
++    return None
++
++
+ def _qtwebengine_args(
+         versions: version.WebEngineVersions,
+         namespace: argparse.Namespace,
+@@ -273,6 +301,10 @@ def _qtwebengine_args(
+     if disabled_features:
+         yield _DISABLE_FEATURES + ','.join(disabled_features)
+ 
++    disable_canvas = _get_disable_accelerated_2d_canvas(versions)
++    if disable_canvas is not None:
++        yield disable_canvas
++
+     yield from _qtwebengine_settings_args()
+ 
+ 
+diff --git a/tests/unit/config/test_qtargs.py b/tests/unit/config/test_qtargs.py
+index 1cb149430..67b941628 100644
+--- a/tests/unit/config/test_qtargs.py
++++ b/tests/unit/config/test_qtargs.py
+@@ -491,6 +491,28 @@ class TestWebEngineArgs:
+         args = qtargs.qt_args(parsed)
+         assert ('--enable-experimental-web-platform-features' in args) == has_arg
+ 
++    @pytest.mark.parametrize('value, qt_version, should_disable', [
++        ('always', '5.15.3', True),
++        ('never', '5.15.3', False),
++        ('never', '6.5.0', False),
++        ('auto', '5.15.3', False),  # Qt 5, so no disable
++        ('auto', '6.4.0', True),    # Qt 6, Chromium 102 < 111
++        ('auto', '6.5.0', True),    # Qt 6, Chromium 108 < 111
++        ('auto', '6.6.0', False),   # Qt 6, Chromium 112 >= 111
++    ])
++    def test_disable_accelerated_2d_canvas(
++        self, value, qt_version, should_disable, parser, config_stub, version_patcher,
++    ):
++        """Test the disable_accelerated_2d_canvas setting."""
++        config_stub.val.qt.workarounds.disable_accelerated_2d_canvas = value
++        version_patcher(qt_version)
++
++        parsed = parser.parse_args([])
++        args = qtargs.qt_args(parsed)
++
++        has_flag = '--disable-accelerated-2d-canvas' in args
++        assert has_flag == should_disable
++
+     @pytest.mark.parametrize("version, expected", [
+         ('5.15.2', False),
+         ('5.15.9', False),

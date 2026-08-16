@@ -1,0 +1,472 @@
+diff --git a/scripts/monitoring/haproxy_monitor.py b/scripts/monitoring/haproxy_monitor.py
+new file mode 100644
+index 000000000..126c66982
+--- /dev/null
++++ b/scripts/monitoring/haproxy_monitor.py
+@@ -0,0 +1,238 @@
++#!/usr/bin/env python
++"""
++Asynchronous monitoring script that polls the HAProxy admin CSV endpoint,
++extracts session counts (scur), rates (rate), and queue lengths (qcur),
++buffers and optionally aggregates these metrics, and then prints or sends
++them as Graphite-formatted events.
++"""
++
++import asyncio
++import csv
++import io
++import pickle
++import socket
++import struct
++import time
++from dataclasses import dataclass
++from typing import Iterable, Iterator, Literal
++
++import aiofiles
++import requests
++
++
++@dataclass
++class GraphiteEvent:
++    """
++    Represents a single metric event to send to Graphite, bundling the metric path,
++    measured value, and timestamp, and providing a serialize() helper for the
++    Graphite wire format.
++    """
++    path: str
++    value: float
++    timestamp: int
++
++    def serialize(self) -> tuple[str, tuple[int, float]]:
++        """Serializes a GraphiteEvent instance into a tuple format required
++        by the Graphite pickle protocol."""
++        return (self.path, (self.timestamp, self.value))
++
++
++@dataclass
++class HaproxyCapture:
++    """
++    Encapsulates filtering logic for HAProxy CSV rows and transforms matching rows
++    into one or more GraphiteEvent instances based on the specified fields.
++    """
++    pxname: str  # regex for HAProxy proxy name
++    svname: str  # regex for HAProxy service name
++    field: list[str]  # list of CSV column names to capture
++
++    def matches(self, row: dict) -> bool:
++        """Checks whether a HAProxy stats row matches the capture criteria
++        for proxy name, service name, and selected fields."""
++        pxname = row.get('# pxname', row.get('pxname', ''))
++        svname = row.get('svname', '')
++        
++        # Check if this row matches our criteria
++        if not (self.pxname == '*' or self.pxname == pxname):
++            return False
++        if not (self.svname == '*' or self.svname == svname):
++            return False
++        
++        # Check if all fields are present
++        return all(field in row for field in self.field)
++
++    def to_graphite_events(self, prefix: str, row: dict, ts: float) -> Iterator[GraphiteEvent]:
++        """Transforms matching HAProxy CSV row fields into GraphiteEvent instances
++        with appropriate metric paths."""
++        pxname = row.get('# pxname', row.get('pxname', ''))
++        svname = row.get('svname', '')
++        
++        for field in self.field:
++            if field in row:
++                try:
++                    value = float(row[field])
++                    path = f"{prefix}.{pxname}.{svname}.{field}"
++                    yield GraphiteEvent(path=path, value=value, timestamp=int(ts))
++                except (ValueError, TypeError):
++                    pass
++
++
++# Define what to capture from HAProxy stats
++TO_CAPTURE = [
++    HaproxyCapture(pxname='*', svname='FRONTEND', field=['scur', 'rate']),
++    HaproxyCapture(pxname='*', svname='BACKEND', field=['scur', 'rate', 'qcur']),
++]
++
++
++async def fetch_events(
++    haproxy_url: str,
++    prefix: str,
++    ts: float
++) -> Iterable[GraphiteEvent]:
++    """
++    Fetches the HAProxy CSV stats endpoint, parses each row, filters via TO_CAPTURE,
++    and yields metric events for Graphite.
++    
++    :param haproxy_url: Base admin stats URL
++    :param prefix: Graphite metric namespace
++    :param ts: Current timestamp
++    :return: Iterable of GraphiteEvent
++    """
++    response = requests.get(haproxy_url, timeout=10)
++    response.raise_for_status()
++    
++    # Parse CSV
++    reader = csv.DictReader(io.StringIO(response.text))
++    
++    events = []
++    for row in reader:
++        for capture in TO_CAPTURE:
++            if capture.matches(row):
++                events.extend(capture.to_graphite_events(prefix, row, ts))
++    
++    return events
++
++
++def send_to_graphite(events: list[GraphiteEvent], address: str) -> None:
++    """
++    Send events to Graphite using the pickle protocol.
++    
++    :param events: List of GraphiteEvent to send
++    :param address: Graphite server address (host:port)
++    """
++    host, port = address.split(':')
++    port = int(port)
++    
++    # Serialize events
++    payload = pickle.dumps([e.serialize() for e in events], protocol=2)
++    
++    # Send with header
++    header = struct.pack('!L', len(payload))
++    
++    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
++    try:
++        sock.connect((host, port))
++        sock.sendall(header + payload)
++    finally:
++        sock.close()
++
++
++async def main(
++    haproxy_url: str = 'http://openlibrary.org/admin?stats',
++    graphite_address: str = 'graphite.us.archive.org:2004',
++    prefix: str = 'stats.ol.haproxy',
++    dry_run: bool = True,
++    fetch_freq: int = 10,
++    commit_freq: int = 30,
++    agg: Literal['max', 'min', 'sum', None] = None
++) -> None:
++    """
++    Asynchronous loop that periodically collects HAProxy metrics via fetch_events,
++    buffers and optionally aggregates them, then either prints or sends them to
++    a Graphite server.
++    
++    :param haproxy_url: HAProxy stats URL
++    :param graphite_address: Graphite server address (host:port)
++    :param prefix: Graphite metric namespace
++    :param dry_run: If True, print metrics instead of sending to Graphite
++    :param fetch_freq: How often to fetch metrics (seconds)
++    :param commit_freq: How often to send/print metrics (seconds)
++    :param agg: Aggregation method: 'max', 'min', 'sum', or None
++    """
++    buffer: list[GraphiteEvent] = []
++    last_commit = time.time()
++    
++    while True:
++        ts = time.time()
++        
++        try:
++            # Fetch events
++            events = await fetch_events(haproxy_url, prefix, ts)
++            buffer.extend(events)
++        except Exception as e:
++            print(f"[OL-MONITOR] Error fetching HAProxy stats: {e}", flush=True)
++        
++        # Check if it's time to commit
++        if time.time() - last_commit >= commit_freq:
++            if buffer:
++                # Apply aggregation if specified
++                if agg:
++                    aggregated = aggregate_events(buffer, agg)
++                    if dry_run:
++                        for event in aggregated:
++                            print(f"{event.path} {event.value} {event.timestamp}", flush=True)
++                    else:
++                        send_to_graphite(aggregated, graphite_address)
++                else:
++                    if dry_run:
++                        for event in buffer:
++                            print(f"{event.path} {event.value} {event.timestamp}", flush=True)
++                    else:
++                        send_to_graphite(buffer, graphite_address)
++                
++                buffer.clear()
++                last_commit = time.time()
++        
++        await asyncio.sleep(fetch_freq)
++
++
++def aggregate_events(events: list[GraphiteEvent], method: Literal['max', 'min', 'sum']) -> list[GraphiteEvent]:
++    """
++    Aggregate events by path using the specified method.
++    
++    :param events: List of GraphiteEvent
++    :param method: Aggregation method: 'max', 'min', or 'sum'
++    :return: List of aggregated GraphiteEvent
++    """
++    from collections import defaultdict
++    
++    aggregated: dict[str, list[GraphiteEvent]] = defaultdict(list)
++    
++    for event in events:
++        aggregated[event.path].append(event)
++    
++    result = []
++    for path, path_events in aggregated.items():
++        timestamps = [e.timestamp for e in path_events]
++        values = [e.value for e in path_events]
++        
++        # Use the latest timestamp
++        ts = max(timestamps)
++        
++        if method == 'max':
++            value = max(values)
++        elif method == 'min':
++            value = min(values)
++        elif method == 'sum':
++            value = sum(values)
++        else:
++            value = values[-1]
++        
++        result.append(GraphiteEvent(path=path, value=value, timestamp=ts))
++    
++    return result
++
++
++if __name__ == '__main__':
++    asyncio.run(main())
+diff --git a/scripts/monitoring/monitor.py b/scripts/monitoring/monitor.py
+index fa898853c..8f8e48a46 100644
+--- a/scripts/monitoring/monitor.py
++++ b/scripts/monitoring/monitor.py
+@@ -3,9 +3,11 @@
+ Defines various monitoring jobs, that check the health of the system.
+ """
+ 
++import asyncio
+ import os
+ 
+-from scripts.monitoring.utils import OlBlockingScheduler, bash_run, limit_server
++from scripts.monitoring.haproxy_monitor import main as haproxy_main
++from scripts.monitoring.utils import OlAsyncIOScheduler, bash_run, get_service_ip, limit_server
+ 
+ HOST = os.getenv("HOSTNAME")  # eg "ol-www0.us.archive.org"
+ 
+@@ -13,7 +15,7 @@ if not HOST:
+     raise ValueError("HOSTNAME environment variable not set.")
+ 
+ SERVER = HOST.split(".")[0]  # eg "ol-www0"
+-scheduler = OlBlockingScheduler()
++scheduler = OlAsyncIOScheduler()
+ 
+ 
+ @limit_server(["ol-web*", "ol-covers0"], scheduler)
+@@ -83,15 +85,56 @@ def log_top_ip_counts():
+     )
+ 
+ 
+-# Print out all jobs
+-jobs = scheduler.get_jobs()
+-print(f"{len(jobs)} job(s) registered:", flush=True)
+-for job in jobs:
+-    print(job, flush=True)
++async def monitor_haproxy() -> None:
++    """
++    Scheduled job (interval 60s) that resolves the web_haproxy container IP
++    via get_service_ip() and invokes the HAProxy monitor's main() with
++    production settings (dry_run=False).
++    """
++    haproxy_ip = get_service_ip("web_haproxy")
++    haproxy_url = f"http://{haproxy_ip}:8080/admin?stats"
++    await haproxy_main(
++        haproxy_url=haproxy_url,
++        graphite_address='graphite.us.archive.org:2004',
++        prefix='stats.ol.haproxy',
++        dry_run=False,
++        fetch_freq=10,
++        commit_freq=30,
++        agg=None
++    )
++
+ 
+-# Start the scheduler
+-print(f"Monitoring started ({HOST})", flush=True)
+-try:
++# Register monitor_haproxy job for specific servers
++@limit_server(["ol-www0"], scheduler)
++@scheduler.scheduled_job('interval', seconds=60)
++def _monitor_haproxy_wrapper():
++    """Wrapper to schedule the async monitor_haproxy function."""
++    return monitor_haproxy()
++
++
++async def main() -> None:
++    """
++    Entrypoint for the async monitoring service: logs registered jobs,
++    starts the OlAsyncIOScheduler, and blocks indefinitely.
++    """
++    # Print out all jobs
++    jobs = scheduler.get_jobs()
++    print(f"{len(jobs)} job(s) registered:", flush=True)
++    for job in jobs:
++        print(job, flush=True)
++
++    # Start the scheduler
++    print(f"Monitoring started ({HOST})", flush=True)
++    
+     scheduler.start()
+-except (KeyboardInterrupt, SystemExit):
+-    scheduler.shutdown()
++    
++    try:
++        # Block forever
++        while True:
++            await asyncio.sleep(3600)
++    except (KeyboardInterrupt, SystemExit):
++        scheduler.shutdown()
++
++
++if __name__ == '__main__':
++    asyncio.run(main())
+diff --git a/scripts/monitoring/utils.py b/scripts/monitoring/utils.py
+index 1bc45c456..236699b18 100644
+--- a/scripts/monitoring/utils.py
++++ b/scripts/monitoring/utils.py
+@@ -9,6 +9,7 @@ from apscheduler.events import (
+     EVENT_JOB_SUBMITTED,
+     JobEvent,
+ )
++from apscheduler.schedulers.asyncio import AsyncIOScheduler
+ from apscheduler.schedulers.blocking import BlockingScheduler
+ from apscheduler.util import undefined
+ 
+@@ -57,13 +58,57 @@ class OlBlockingScheduler(BlockingScheduler):
+         )
+ 
+ 
++class OlAsyncIOScheduler(AsyncIOScheduler):
++    def __init__(self):
++        super().__init__({'apscheduler.timezone': 'UTC'})
++        self.add_listener(
++            job_listener, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR | EVENT_JOB_SUBMITTED
++        )
++
++    @typing.override
++    def add_job(
++        self,
++        func,
++        trigger=None,
++        args=None,
++        kwargs=None,
++        id=None,
++        name=None,
++        misfire_grace_time=undefined,
++        coalesce=undefined,
++        max_instances=undefined,
++        next_run_time=undefined,
++        jobstore="default",
++        executor="default",
++        replace_existing=False,
++        **trigger_args,
++    ):
++        return super().add_job(
++            func,
++            trigger,
++            args,
++            kwargs,
++            # Override to avoid duplicating the function name everywhere
++            id or func.__name__,
++            name,
++            misfire_grace_time,
++            coalesce,
++            max_instances,
++            next_run_time,
++            jobstore,
++            executor,
++            replace_existing,
++            **trigger_args,
++        )
++
++
+ def job_listener(event: JobEvent):
+     if event.code == EVENT_JOB_SUBMITTED:
+-        print(f"Job {event.job_id} has started.", flush=True)
++        print(f"[OL-MONITOR] Job {event.job_id} has started.", flush=True)
+     elif event.code == EVENT_JOB_EXECUTED:
+-        print(f"Job {event.job_id} completed successfully.", flush=True)
++        print(f"[OL-MONITOR] Job {event.job_id} completed successfully.", flush=True)
+     elif event.code == EVENT_JOB_ERROR:
+-        print(f"Job {event.job_id} failed.", flush=True)
++        print(f"[OL-MONITOR] Job {event.job_id} failed.", flush=True)
+ 
+ 
+ def bash_run(cmd: str, sources: list[str] | None = None, capture_output=False):
+@@ -99,22 +144,55 @@ def bash_run(cmd: str, sources: list[str] | None = None, capture_output=False):
+     )
+ 
+ 
+-def limit_server(allowed_servers: list[str], scheduler: BlockingScheduler):
++def limit_server(allowed_hosts: list[str], scheduler):
+     """
+-    Decorate that un-registers a job if the server does not match any of the allowed servers.
++    Decorate that conditionally registers a job based on the current host name from the environment.
++    If the host matches any allowed pattern, the job is registered; otherwise it is not registered.
+ 
+-    :param allowed_servers: List of allowed servers. Can include `*` for globbing, eg "ol-web*"
++    :param allowed_hosts: List of allowed host patterns. Supports exact names and prefix wildcards.
++        e.g., "allowed-server", "allowed-server*"
+     """
+ 
+     def decorator(func):
+         hostname = os.environ.get("HOSTNAME")
+-        assert hostname
++        assert hostname, "HOSTNAME environment variable not set"
++        
++        # Extract short host name (without domain) if it's a FQDN
+         server = hostname
+         if hostname.endswith(".us.archive.org"):
+             server = hostname.split(".")[0]
+ 
+-        if not any(fnmatch.fnmatch(server, pattern) for pattern in allowed_servers):
+-            scheduler.remove_job(func.__name__)
++        # Check if the server matches any allowed pattern
++        if any(fnmatch.fnmatch(server, pattern) for pattern in allowed_hosts):
++            # Job should be registered - do nothing and return the function
++            pass
++        else:
++            # Job should NOT be registered - remove it if it exists
++            try:
++                scheduler.remove_job(func.__name__)
++            except Exception:
++                pass
+         return func
+ 
+     return decorator
++
++
++def get_service_ip(image_name: str) -> str:
++    """
++    Uses docker inspect to retrieve the IP address of the specified container.
++    
++    :param image_name: The name of the container image
++    :return: The IP address of the container
++    """
++    # Normalize image name if needed (remove container prefix if present)
++    normalized_name = image_name
++    if "/" in image_name:
++        normalized_name = image_name.split("/")[-1]
++    
++    result = subprocess.run(
++        ["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", normalized_name],
++        check=True,
++        capture_output=True,
++        text=True,
++    )
++    return result.stdout.strip()

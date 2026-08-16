@@ -1,0 +1,116 @@
+diff --git a/qutebrowser/components/utils/blockutils.py b/qutebrowser/components/utils/blockutils.py
+index 502038f48..38c098232 100644
+--- a/qutebrowser/components/utils/blockutils.py
++++ b/qutebrowser/components/utils/blockutils.py
+@@ -86,14 +86,12 @@ class BlocklistDownloads(QObject):
+ 
+         for url in self._urls:
+             self._download_blocklist_url(url)
+-        self._finished_registering_downloads = True
+-
+-        if not self._in_progress and not self._finished:
+-            # The in-progress list is empty but we still haven't called the
+-            # completion callback yet. This happens when all downloads finish
+-            # before we've set `_finished_registering_dowloads` to False.
++        if not self._in_progress:
++            self._finished_registering_downloads = True
+             self._finished = True
+             self.all_downloads_finished.emit(self._done_count)
++        else:
++            self._finished_registering_downloads = True
+ 
+     def _download_blocklist_url(self, url: QUrl) -> None:
+         """Take a blocklist url and queue it for download.
+diff --git a/qutebrowser/utils/version.py b/qutebrowser/utils/version.py
+index b54e582f9..262c9a0b9 100644
+--- a/qutebrowser/utils/version.py
++++ b/qutebrowser/utils/version.py
+@@ -286,6 +286,7 @@ class ModuleInfo:
+             module = importlib.import_module(self.name)
+         except (ImportError, ValueError):
+             self._installed = False
++            self._initialized = True
+             return
+         else:
+             self._installed = True
+@@ -296,6 +297,13 @@ class ModuleInfo:
+                 assert isinstance(version, (str, float))
+                 self._version = str(version)
+                 break
++        self._initialized = True
++
++    def _reset_cache(self) -> None:
++        """Reset the cached version/installation state."""
++        self._installed = False
++        self._version = None
++        self._initialized = False
+ 
+     def get_version(self) -> Optional[str]:
+         """Finds the module version if it exists."""
+@@ -325,12 +333,26 @@ class ModuleInfo:
+             return None
+         return version < self.min_version
+ 
++    def __str__(self) -> str:
++        """Format version info as a string."""
++        if not self.is_installed():
++            return f'{self.name}: no'
++        
++        version = self.get_version()
++        if version is None:
++            return f'{self.name}: yes'
++        
++        text = f'{self.name}: {version}'
++        if self.is_outdated():
++            text += f" (< {self.min_version}, outdated)"
++        return text
++
+ 
+ MODULE_INFO: Mapping[str, ModuleInfo] = collections.OrderedDict([
+     (name, ModuleInfo(name, version_attributes, min_version))
+     for (name, version_attributes, min_version) in
+     (
+-        ('sip', ('SIP_VERSION_STR'), None),
++        ('sip', ('SIP_VERSION_STR',), None),
+         ('colorama', ('VERSION', '__version__'), None),
+         ('pypeg2', ('__version__',), None),
+         ('jinja2', ('__version__',), None),
+@@ -352,20 +374,11 @@ def _module_versions() -> Sequence[str]:
+     Return:
+         A list of lines with version info.
+     """
+-    lines = []
++    # Reset cache once at the start
+     for mod_info in MODULE_INFO.values():
+-        if not mod_info.is_installed():
+-            text = f'{mod_info.name}: no'
+-        else:
+-            version = mod_info.get_version()
+-            if version is None:
+-                text = f'{mod_info.name}: yes'
+-            else:
+-                text = f'{mod_info.name}: {version}'
+-                if mod_info.is_outdated():
+-                    text += f" (< {mod_info.min_version}, outdated)"
+-        lines.append(text)
+-    return lines
++        mod_info._reset_cache()
++    # Now return formatted string for each module
++    return [str(mod_info) for mod_info in MODULE_INFO.values()]
+ 
+ 
+ def _path_info() -> Mapping[str, str]:
+diff --git a/tests/unit/utils/test_version.py b/tests/unit/utils/test_version.py
+index c76a22e56..fd0700333 100644
+--- a/tests/unit/utils/test_version.py
++++ b/tests/unit/utils/test_version.py
+@@ -619,6 +619,9 @@ def import_fake(monkeypatch):
+     monkeypatch.setattr('builtins.__import__', fake.fake_import)
+     monkeypatch.setattr(version.importlib, 'import_module',
+                         fake.fake_importlib_import)
++    # Reset the cached module info before each test
++    for mod_info in version.MODULE_INFO.values():
++        mod_info._reset_cache()
+     return fake
+ 
+ 

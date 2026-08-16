@@ -1,0 +1,151 @@
+diff --git a/lib/ansible/modules/network/nxos/nxos_vrf_af.py b/lib/ansible/modules/network/nxos/nxos_vrf_af.py
+index 224668fc76..099bc00403 100644
+--- a/lib/ansible/modules/network/nxos/nxos_vrf_af.py
++++ b/lib/ansible/modules/network/nxos/nxos_vrf_af.py
+@@ -47,6 +47,29 @@ options:
+       - Enable/Disable the EVPN route-target 'auto' setting for both
+         import and export target communities.
+     type: bool
++  route_targets:
++    description:
++      - A list of route-target values to configure under the address-family.
++    type: list
++    elements: dict
++    suboptions:
++      rt:
++        description:
++          - The route-target value, e.g., 65000:1000.
++        required: true
++        type: str
++      direction:
++        description:
++          - The direction of the route-target.
++        type: str
++        choices: ['import', 'export', 'both']
++        default: both
++      state:
++        description:
++          - Whether the route-target should be present or absent.
++        type: str
++        choices: ['present', 'absent']
++        default: present
+   state:
+     description:
+       - Determines whether the config should be present or
+@@ -61,6 +84,20 @@ EXAMPLES = '''
+     afi: ipv4
+     route_target_both_auto_evpn: True
+     state: present
++
++- nxos_vrf_af:
++    vrf: ntc
++    afi: ipv4
++    route_targets:
++      - rt: "1:1"
++        direction: import
++        state: present
++      - rt: "2:2"
++        direction: export
++        state: present
++      - rt: "3:3"
++        direction: both
++        state: present
+ '''
+ 
+ RETURN = '''
+@@ -76,11 +113,43 @@ from ansible.module_utils.basic import AnsibleModule
+ from ansible.module_utils.network.common.config import NetworkConfig
+ 
+ 
++def match_current_rt(rt, direction, current, rt_commands):
++    """Compare desired route-target state to current config and append commands."""
++    state = rt.get('state', 'present')
++    rt_value = rt['rt']
++
++    # Build search patterns based on direction
++    if direction == 'both':
++        directions = ['import', 'export']
++    else:
++        directions = [direction]
++
++    for dir in directions:
++        pattern = 'route-target %s %s' % (dir, rt_value)
++        if state == 'present':
++            # Check if already exists
++            if current is None or pattern not in current:
++                rt_commands.append(pattern)
++        else:
++            # state == 'absent', check if exists
++            if current is not None and pattern in current:
++                rt_commands.append('no %s' % pattern)
++
++    return rt_commands
++
++
+ def main():
++    route_target_spec = dict(
++        rt=dict(required=True, type='str'),
++        direction=dict(choices=['import', 'export', 'both'], default='both'),
++        state=dict(choices=['present', 'absent'], default='present'),
++    )
++
+     argument_spec = dict(
+         vrf=dict(required=True),
+         afi=dict(required=True, choices=['ipv4', 'ipv6']),
+         route_target_both_auto_evpn=dict(required=False, type='bool'),
++        route_targets=dict(type='list', elements='dict', options=route_target_spec),
+         state=dict(choices=['present', 'absent'], default='present'),
+     )
+ 
+@@ -110,21 +179,47 @@ def main():
+     elif module.params['state'] == 'present':
+ 
+         if current:
++            evpn_commands = []
+             have = 'route-target both auto evpn' in current
+             if module.params['route_target_both_auto_evpn'] is not None:
+                 want = bool(module.params['route_target_both_auto_evpn'])
+                 if want and not have:
+-                    commands.append('address-family %s unicast' % module.params['afi'])
+-                    commands.append('route-target both auto evpn')
++                    evpn_commands.append('route-target both auto evpn')
+                 elif have and not want:
+-                    commands.append('address-family %s unicast' % module.params['afi'])
+-                    commands.append('no route-target both auto evpn')
++                    evpn_commands.append('no route-target both auto evpn')
++
++            # Handle route_targets
++            route_targets = module.params.get('route_targets')
++            rt_commands = []
++            if route_targets:
++                for rt in route_targets:
++                    direction = rt.get('direction', 'both')
++                    rt_commands = match_current_rt(rt, direction, current, rt_commands)
++            
++            # Combine all commands that need the address-family context
++            if evpn_commands or rt_commands:
++                commands.append('address-family %s unicast' % module.params['afi'])
++                commands.extend(evpn_commands)
++                commands.extend(rt_commands)
+ 
+         else:
+             commands.append('address-family %s unicast' % module.params['afi'])
+             if module.params['route_target_both_auto_evpn']:
+                 commands.append('route-target both auto evpn')
+ 
++            # Handle route_targets for new address-family
++            route_targets = module.params.get('route_targets')
++            if route_targets:
++                for rt in route_targets:
++                    state = rt.get('state', 'present')
++                    direction = rt.get('direction', 'both')
++                    if state == 'present':
++                        if direction == 'both':
++                            commands.append('route-target import %s' % rt['rt'])
++                            commands.append('route-target export %s' % rt['rt'])
++                        else:
++                            commands.append('route-target %s %s' % (direction, rt['rt']))
++
+     if commands:
+         commands.insert(0, 'vrf context %s' % module.params['vrf'])
+         if not module.check_mode:

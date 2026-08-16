@@ -1,0 +1,23 @@
+diff --git a/lib/ansible/plugins/callback/__init__.py b/lib/ansible/plugins/callback/__init__.py
+index 7a06698c7a..e67c5d6efa 100644
+--- a/lib/ansible/plugins/callback/__init__.py
++++ b/lib/ansible/plugins/callback/__init__.py
+@@ -103,6 +103,18 @@ class CallbackBase(AnsiblePlugin):
+         return ((self._display.verbosity > verbosity or result._result.get('_ansible_verbose_always', False) is True)
+                 and result._result.get('_ansible_verbose_override', False) is False)
+ 
++    @staticmethod
++    def host_label(result):
++        """Return the host label for a result.
++
++        If delegation is present, returns "hostname -> delegated_hostname".
++        Otherwise, returns just "hostname".
++        """
++        delegated_vars = result._result.get('_ansible_delegated_vars', None)
++        if delegated_vars:
++            return "%s -> %s" % (result._host.get_name(), delegated_vars['ansible_host'])
++        return result._host.get_name()
++
+     def _dump_results(self, result, indent=None, sort_keys=True, keep_invocation=False):
+ 
+         if not indent and (result.get('_ansible_verbose_always') or self._display.verbosity > 2):

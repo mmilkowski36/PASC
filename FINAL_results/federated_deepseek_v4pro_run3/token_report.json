@@ -1,0 +1,57 @@
+{
+ "config": "federated_deepseek_v4pro_run2",
+ "model": "DeepSeek-V4-Pro",
+ "set": "swe_bench_pro_python (266) \u2014 federated 2-agent (per-agent private trees), DeepSeek-V4-Pro temp=0",
+ "instances": 266,
+ "trajectories": 532,
+ "steps": 33892,
+ "api_calls": 34428,
+ "input_tokens": 1215744086,
+ "output_tokens": 10433560,
+ "cached_input_tokens": 1197163520,
+ "cost_usd_total": 21.4995,
+ "cost_per_instance_usd": 0.0808,
+ "cost_per_pass_usd": 0.1387,
+ "tokens_per_instance": {
+  "input": 4570466.5,
+  "output": 39223.9,
+  "cached_input": 4500614.7
+ },
+ "pricing_per_token": {
+  "input_miss": 4.35e-07,
+  "input_hit": 3.625e-09,
+  "output": 8.7e-07,
+  "note": "DeepSeek-V4-Pro current price (the former 75% promotional rate, made permanent by the provider)."
+ },
+ "pass_metrics": {
+  "agent_0_pass": 152,
+  "agent_1_pass": 151,
+  "union_pass": 155,
+  "both_agree_pass": 148,
+  "only_agent_0": 4,
+  "only_agent_1": 3,
+  "both_fail": 111
+ },
+ "pass": 155,
+ "notes": {
+  "headline_metric": "UNION (oracle-best across 2 agents)",
+  "preds_json_source": "headline pick = first non-empty agent (agent_0 then agent_1)",
+  "merged_from": [
+   "federated_deepseek_v4pro_run2_part1",
+   "federated_deepseek_v4pro_run2_part2"
+  ],
+  "merge_policy": "part1 + part2 disjoint key union (both 133-instance \u2192 266 total).",
+  "eval_reconstruction_part1": "Some main MM eval runs got stuck before writing eval_results.json; reconstructed from per-instance _output.json + raw CSV fail_to_pass / pass_to_pass intersection. Instances missing _output.json marked False."
+ },
+ "cost_at_former_list_price": {
+  "cost_usd_total": 85.9978,
+  "cost_per_instance_usd": 0.3233,
+  "cost_per_pass_usd": 0.5548
+ },
+ "pricing_former_list_per_token": {
+  "input_miss": 1.74e-06,
+  "input_hit": 1.45e-08,
+  "output": 3.48e-06,
+  "note": "DeepSeek-V4-Pro pre-promotion list price; retained for reference only."
+ }
+}

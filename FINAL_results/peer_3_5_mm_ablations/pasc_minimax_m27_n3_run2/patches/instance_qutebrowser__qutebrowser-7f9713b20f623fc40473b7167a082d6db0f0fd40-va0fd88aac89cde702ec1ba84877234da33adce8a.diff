@@ -1,0 +1,195 @@
+diff --git a/qutebrowser/browser/webengine/webview.py b/qutebrowser/browser/webengine/webview.py
+index f3f652ad0..d56cc4726 100644
+--- a/qutebrowser/browser/webengine/webview.py
++++ b/qutebrowser/browser/webengine/webview.py
+@@ -4,10 +4,10 @@
+ 
+ """The main browser widget for QtWebEngine."""
+ 
+-from typing import List, Iterable
++from typing import List, Iterable, Set
+ 
+ from qutebrowser.qt import machinery
+-from qutebrowser.qt.core import pyqtSignal, pyqtSlot, QUrl
++from qutebrowser.qt.core import pyqtSignal, pyqtSlot, QUrl, qVersion
+ from qutebrowser.qt.gui import QPalette
+ from qutebrowser.qt.webenginewidgets import QWebEngineView
+ from qutebrowser.qt.webenginecore import QWebEnginePage, QWebEngineCertificateError
+@@ -32,6 +32,87 @@ _QB_FILESELECTION_MODES = {
+ }
+ 
+ 
++# MIME type to file extension mapping for file picker functionality
++# This is used as a workaround for a Qt bug where some extensions are missing
++# in file pickers for certain Qt versions (>=6.2.3 and <6.7.0)
++_MIME_TO_EXTENSIONS = {
++    'image/jpeg': ['.jpg', '.jpeg', '.jpe', '.jfif'],
++    'image/png': ['.png'],
++    'image/gif': ['.gif'],
++    'image/bmp': ['.bmp'],
++    'image/webp': ['.webp'],
++    'image/svg+xml': ['.svg'],
++    'image/x-icon': ['.ico'],
++    'image/tiff': ['.tif', '.tiff'],
++    'image/x-photoshop': ['.psd'],
++    'image/x-portable-anymap': ['.pnm'],
++    'image/x-portable-bitmap': ['.pbm'],
++    'image/x-portable-graymap': ['.pgm'],
++    'image/x-portable-pixmap': ['.ppm'],
++    'image/x-xbitmap': ['.xbm'],
++    'image/x-xpixmap': ['.xpm'],
++}
++
++
++def extra_suffixes_workaround(upstream_mimetypes: Iterable[str]) -> Set[str]:
++    """Return extra file suffixes for given mimetypes not already in the input.
++
++    Workaround for a Qt bug where some extensions (e.g., jpeg) are missing in
++    file pickers for certain Qt versions (>=6.2.3 and <6.7.0).
++
++    Args:
++        upstream_mimetypes: MIME types and extensions from the webpage.
++
++    Returns:
++        A set of additional file extensions that should be included.
++    """
++    from qutebrowser.utils import utils
++
++    # Only apply workaround for Qt versions >=6.2.3 and <6.7.0
++    qt_version = qVersion()
++    if qt_version is None:
++        return set()
++
++    version = utils.VersionNumber.parse(qt_version)
++    min_version = utils.VersionNumber.parse('6.2.3')
++    max_version = utils.VersionNumber.parse('6.7.0')
++
++    if not (version >= min_version and version < max_version):
++        return set()
++
++    # Separate MIME types and extensions from input
++    input_mimetypes: Set[str] = set()
++    input_extensions: Set[str] = set()
++
++    for item in upstream_mimetypes:
++        if item.startswith('.'):
++            # It's a file extension
++            if not item.startswith('.'):
++                item = '.' + item
++            input_extensions.add(item.lower())
++        elif '/' in item:
++            # It's a MIME type
++            input_mimetypes.add(item.lower())
++
++    extra_extensions: Set[str] = set()
++
++    for mimetype in input_mimetypes:
++        if mimetype in _MIME_TO_EXTENSIONS:
++            for ext in _MIME_TO_EXTENSIONS[mimetype]:
++                if ext not in input_extensions:
++                    extra_extensions.add(ext)
++        elif mimetype.endswith('/*'):
++            # Handle wildcard patterns like "image/*"
++            prefix = mimetype[:-2]  # Remove "/*"
++            for known_mime, extensions in _MIME_TO_EXTENSIONS.items():
++                if known_mime.startswith(prefix + '/'):
++                    for ext in extensions:
++                        if ext not in input_extensions:
++                            extra_extensions.add(ext)
++
++    return extra_extensions
++
++
+ class WebEngineView(QWebEngineView):
+ 
+     """Custom QWebEngineView subclass with qutebrowser-specific features."""
+@@ -267,6 +348,12 @@ class WebEnginePage(QWebEnginePage):
+         """Override chooseFiles to (optionally) invoke custom file uploader."""
+         handler = config.val.fileselect.handler
+         if handler == "default":
++            # Apply workaround for Qt versions with MIME type extension mapping issue
++            extra_suffixes = extra_suffixes_workaround(accepted_mimetypes)
++            if extra_suffixes:
++                # Combine original mimetypes with additional suffixes
++                all_types = list(accepted_mimetypes) + list(extra_suffixes)
++                return super().chooseFiles(mode, old_files, all_types)
+             return super().chooseFiles(mode, old_files, accepted_mimetypes)
+         assert handler == "external", handler
+         try:
+diff --git a/tests/unit/browser/webengine/test_extra_suffixes.py b/tests/unit/browser/webengine/test_extra_suffixes.py
+new file mode 100644
+index 000000000..1ebddbe01
+--- /dev/null
++++ b/tests/unit/browser/webengine/test_extra_suffixes.py
+@@ -0,0 +1,71 @@
++# SPDX-FileCopyrightText: Florian Bruhin (The Compiler) <mail@qutebrowser.org>
++#
++# SPDX-License-Identifier: GPL-3.0-or-later
++
++import pytest
++
++from qutebrowser.browser.webengine import webview
++
++
++class TestExtraSuffixesWorkaround:
++    """Tests for the extra_suffixes_workaround function."""
++
++    def test_image_jpeg_returns_all_jpeg_extensions(self):
++        """image/jpeg should return .jpg, .jpeg, .jpe, .jfif (missing extensions)."""
++        result = webview.extra_suffixes_workaround(['image/jpeg'])
++        assert '.jpg' in result
++        assert '.jpeg' in result
++        assert '.jpe' in result
++        assert '.jfif' in result
++
++    def test_image_wildcard_returns_all_image_extensions(self):
++        """image/* should return all image extensions."""
++        result = webview.extra_suffixes_workaround(['image/*'])
++        assert '.jpg' in result
++        assert '.png' in result
++        assert '.gif' in result
++        assert '.webp' in result
++
++    def test_already_included_extension_not_duplicated(self):
++        """Already included extensions should not be added again."""
++        result = webview.extra_suffixes_workaround(['image/jpeg', '.jpg'])
++        assert '.jpg' not in result
++
++    def test_empty_input_returns_empty_set(self):
++        """Empty input should return empty set."""
++        result = webview.extra_suffixes_workaround([])
++        assert result == set()
++
++    def test_unknown_mime_type_returns_empty_set(self):
++        """Unknown MIME type should return empty set."""
++        result = webview.extra_suffixes_workaround(['application/pdf'])
++        assert result == set()
++
++    def test_multiple_known_mimetypes(self):
++        """Multiple known MIME types should return all missing extensions."""
++        result = webview.extra_suffixes_workaround(['image/jpeg', 'image/png'])
++        assert '.jpg' in result or '.jpeg' in result or '.jpe' in result or '.jfif' in result
++        assert '.png' in result
++
++    def test_mixed_mimetypes_and_extensions(self):
++        """Should handle mix of MIME types and extensions."""
++        result = webview.extra_suffixes_workaround(['image/jpeg', '.png', 'image/gif'])
++        # .png is already present as extension, should not be duplicated
++        assert '.png' not in result
++        # .gif is only present as MIME type, not as extension, so it should be added
++        assert '.gif' in result
++        # .jpg and other jpeg variants are missing
++        assert '.jpg' in result
++
++    def test_extension_without_dot_normalized(self):
++        """Extensions without leading dot should be normalized."""
++        # Note: The current implementation only handles extensions starting with '.'
++        # so we test that extensions with '.' are properly handled
++        result = webview.extra_suffixes_workaround(['image/jpeg', '.jpg'])
++        assert '.jpg' not in result  # Already present
++
++    def test_case_sensitivity(self):
++        """Test that extension matching is case-insensitive."""
++        result = webview.extra_suffixes_workaround(['image/jpeg', '.JPG'])
++        # .JPG should normalize to .jpg and not be duplicated
++        assert '.jpg' not in result

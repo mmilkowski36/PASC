@@ -1,0 +1,48 @@
+{
+  "config": "federated_minimax_m27_run1",
+  "model": "MiniMax-M2.7",
+  "set": "swe_bench_pro_python (266) \u2014 federated 2-agent (per-agent private trees), MiniMax-M2.7 temp=0",
+  "instances": 266,
+  "trajectories": 560,
+  "steps": 33114,
+  "api_calls": 33633,
+  "input_tokens": 27639839,
+  "output_tokens": 11096689,
+  "cached_input_tokens": 0,
+  "cost_usd_total_reported_by_trajectories": 21.608,
+  "cost_per_instance_usd_reported_by_trajectories": 0.0812,
+  "cost_per_pass_usd_reported_by_trajectories": 0.1422,
+  "note_billed_higher": "MiniMax dashboard observed ~3.74\u00d7 higher billing than visible trajectory tokens; treat as lower bound.",
+  "tokens_per_instance": {
+    "input": 103909.2,
+    "output": 41716.9,
+    "cached_input": 0.0
+  },
+  "pricing_per_token": {
+    "input": 3e-07,
+    "output": 1.2e-06,
+    "cache_read": 6e-08,
+    "cache_write": 3.75e-07
+  },
+  "pass_metrics": {
+    "agent_0_pass": 142,
+    "agent_1_pass": 137,
+    "union_pass": 152,
+    "both_agree_pass": 127,
+    "only_agent_0": 15,
+    "only_agent_1": 10,
+    "both_fail": 114
+  },
+  "pass": 152,
+  "notes": {
+    "headline_metric": "UNION (oracle-best across 2 agents)",
+    "preds_json_source": "headline pick = first non-empty agent (agent_0 then agent_1)",
+    "merged_from": [
+      "federated_minimax_m27_run1_part1",
+      "federated_minimax_m27_run1_part2"
+    ],
+    "merge_policy": "part1 + part2 disjoint key union (both 133-instance \u2192 266 total).",
+    "eval_reconstruction_part1": "Some main MM eval runs got stuck before writing eval_results.json; reconstructed from per-instance _output.json + raw CSV fail_to_pass / pass_to_pass intersection. Instances missing _output.json marked False.",
+    "eval_reconstruction_part2": "Main MM eval got stuck before writing eval_results.json. Reconstructed from per-instance _output.json + raw CSV fail_to_pass / pass_to_pass intersection. 1 instance per agent missing _output.json (stuck-at-end) marked False."
+  }
+}

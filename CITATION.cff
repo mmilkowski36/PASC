@@ -1,0 +1,53 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper below."
+title: "PASC — Peer-Aware Action-Space Coordination"
+abstract: "PASC is a multi-agent coordination layer built on mini-swe-agent in which homogeneous LLM agents share a single Docker container and Git tree per task, coordinating through auto-committed history and a structured peer-activity feed rather than natural-language messages. This repository is the replication package for the ESEM 2026 paper evaluating PASC on the Python subset of SWE-Bench Pro."
+type: software
+authors:
+  - family-names: "Özaytürk"
+    given-names: "Hasen"
+    orcid: "https://orcid.org/0009-0003-0392-4073"
+    affiliation: "Istanbul Technical University"
+    email: "ozayturk22@itu.edu.tr"
+  - family-names: "Buzluca"
+    given-names: "Feza"
+    orcid: "https://orcid.org/0000-0001-9589-8754"
+    affiliation: "Istanbul Technical University"
+    email: "buzluca@itu.edu.tr"
+version: "1.0.0"
+date-released: "2026-05-18"
+license: MIT
+repository-code: "https://github.com/hasenoz/PASC"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.20276750"
+    description: "Archived replication package on Zenodo"
+keywords:
+  - multi-agent systems
+  - agentic software engineering
+  - large language model agents
+  - shared workspace coordination
+  - SWE-Bench Pro
+  - empirical software engineering
+preferred-citation:
+  type: conference-paper
+  title: "Coordinating Agents on a Shared Git Workspace: An Empirical Study of Action-Space Observation for Agentic Software Engineering"
+  authors:
+    - family-names: "Özaytürk"
+      given-names: "Hasen"
+      orcid: "https://orcid.org/0009-0003-0392-4073"
+    - family-names: "Buzluca"
+      given-names: "Feza"
+      orcid: "https://orcid.org/0000-0001-9589-8754"
+  collection-title: "20th International Symposium on Empirical Software Engineering and Measurement (ESEM 2026)"
+  collection-type: proceedings
+  volume: 394
+  start: 1
+  end: 20
+  year: 2026
+  month: 10
+  publisher:
+    name: "Schloss Dagstuhl – Leibniz-Zentrum für Informatik"
+    city: "Dagstuhl"
+    country: "DE"
+  doi: "10.4230/LIPIcs.ESEM.2026.18"

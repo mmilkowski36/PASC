@@ -1,0 +1,63 @@
+diff --git a/qutebrowser/config/configdata.yml b/qutebrowser/config/configdata.yml
+index e8eba9de3..241614e6c 100644
+--- a/qutebrowser/config/configdata.yml
++++ b/qutebrowser/config/configdata.yml
+@@ -384,6 +384,23 @@ qt.workarounds.locale:
+ 
+     However, It is expected that distributions shipping QtWebEngine 5.15.3
+     follow up with a proper fix soon, so it is disabled by default.
++qt.workarounds.disable_accelerated_2d_canvas:
++  type:
++    name: String
++    valid_values:
++      - always: Always disable the accelerated 2D canvas.
++      - never: Never disable the accelerated 2D canvas.
++      - auto: Disable the accelerated 2D canvas for Qt 6 with Chromium below 111.
++  default: auto
++  restart: true
++  backend: QtWebEngine
++  desc: >-
++    Disable the Chromium accelerated 2D canvas feature.
++
++    On some systems (notably with Intel graphics), this causes rendering glitches on
++    Google Sheets and PDF.js. When set to ``auto``, the workaround is enabled for Qt 6
++    with a Chromium version below 111.
++
+ 
+ ## auto_save
+ 
+diff --git a/qutebrowser/config/qtargs.py b/qutebrowser/config/qtargs.py
+index 7513554b3..747234b3a 100644
+--- a/qutebrowser/config/qtargs.py
++++ b/qutebrowser/config/qtargs.py
+@@ -22,6 +22,19 @@ _ENABLE_FEATURES = '--enable-features='
+ _DISABLE_FEATURES = '--disable-features='
+ _BLINK_SETTINGS = '--blink-settings='
+ 
++def _should_disable_accelerated_2d_canvas(versions: version.WebEngineVersions) -> bool:
++    """Determine if accelerated 2D canvas should be disabled."""
++    setting = config.val.qt.workarounds.disable_accelerated_2d_canvas
++    if setting == 'always':
++        return True
++    if setting == 'never':
++        return False
++    # auto mode
++    # Disable for Qt 6 with Chromium < 111
++    return versions.webengine >= utils.VersionNumber(6) and versions.chromium_major is not None and versions.chromium_major < 111
++
++
++
+ 
+ def qt_args(namespace: argparse.Namespace) -> List[str]:
+     """Get the Qt QApplication arguments based on an argparse namespace.
+@@ -153,6 +166,10 @@ def _qtwebengine_features(
+     if not config.val.input.media_keys:
+         disabled_features.append('HardwareMediaKeyHandling')
+ 
++    # Check for accelerated 2D canvas workaround
++    if _should_disable_accelerated_2d_canvas(versions):
++        disabled_features.append('DisableAccelerated2dCanvas')
++
+     return (enabled_features, disabled_features)
+ 
+ 

@@ -1,0 +1,45 @@
+diff --git a/openlibrary/solr/query_utils.py b/openlibrary/solr/query_utils.py
+index e255daebb..399b340a5 100644
+--- a/openlibrary/solr/query_utils.py
++++ b/openlibrary/solr/query_utils.py
+@@ -266,3 +266,40 @@ def query_dict_to_str(
+             result += f' {op} '
+         result += f' {op} '.join(f'{k}:{v}' for k, v in unescaped.items())
+     return result
++
++
++
++def luqum_replace_field(query: Item, replacer: Callable[[str], str]) -> str:
++    """
++    Traverses a Luqum query tree and rewrites each field name by applying
++    the provided replacer function.
++
++    :param query: Luqum query tree object
++    :param replacer: Function that takes a field name string and returns a string
++    :return: The modified Luqum query serialized back to text
++
++    >>> def remove_work_prefix(field: str) -> str:
++    ...     if field.startswith('work.'):
++    ...         return field[5:]
++    ...     return field
++
++    >>> tree = parser.parse('work.title:foo')
++    >>> luqum_replace_field(tree, remove_work_prefix)
++    'title:foo'
++
++    >>> tree = parser.parse('work.author:beowulf AND work.title:epic')
++    >>> luqum_replace_field(tree, remove_work_prefix)
++    'author:beowulf AND title:epic'
++
++    >>> tree = parser.parse('work.title:beowulf AND author:unknown')
++    >>> luqum_replace_field(tree, remove_work_prefix)
++    'title:beowulf AND author:unknown'
++
++    >>> tree = parser.parse('title:beowulf')
++    >>> luqum_replace_field(tree, remove_work_prefix)
++    'title:beowulf'
++    """
++    for node, parents in luqum_traverse(query):
++        if isinstance(node, SearchField):
++            node.name = replacer(node.name)
++    return str(query)

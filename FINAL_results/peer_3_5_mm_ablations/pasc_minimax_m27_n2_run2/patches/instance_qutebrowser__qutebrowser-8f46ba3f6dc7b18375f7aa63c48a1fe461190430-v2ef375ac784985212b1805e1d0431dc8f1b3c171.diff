@@ -1,0 +1,50 @@
+diff --git a/qutebrowser/qutebrowser.py b/qutebrowser/qutebrowser.py
+index d0819f832..70eed79ea 100644
+--- a/qutebrowser/qutebrowser.py
++++ b/qutebrowser/qutebrowser.py
+@@ -56,6 +56,26 @@ import argparse  # pylint: disable=wrong-import-order
+ from qutebrowser.misc import earlyinit
+ 
+ 
++def _validate_untrusted_args(argv):
++    """Validate usage of the --untrusted-args flag.
++
++    Args:
++        argv: The argument list to validate.
++    """
++    try:
++        idx = argv.index('--untrusted-args')
++    except ValueError:
++        return
++
++    remaining = argv[idx + 1:]
++    if len(remaining) > 1:
++        sys.exit("Found multiple arguments ({}) after --untrusted-args, aborting.".format(' '.join(remaining)))
++
++    for arg in remaining:
++        if arg.startswith('-') or arg.startswith(':'):
++            sys.exit("Found {} after --untrusted-args, aborting.".format(arg))
++
++
+ def get_argparser():
+     """Get the argparse parser."""
+     parser = argparse.ArgumentParser(prog='qutebrowser',
+@@ -87,6 +107,10 @@ def get_argparser():
+                         help="Set the base name of the desktop entry for this "
+                         "application. Used to set the app_id under Wayland. See "
+                         "https://doc.qt.io/qt-5/qguiapplication.html#desktopFileName-prop")
++    parser.add_argument('--untrusted-args',
++                        action='store_true',
++                        help="Mark all following arguments as untrusted, "
++                        "treating them as URLs/search terms, not flags/commands.")
+ 
+     parser.add_argument('--json-args', help=argparse.SUPPRESS)
+     parser.add_argument('--temp-basedir-restarted',
+@@ -208,6 +232,7 @@ def _unpack_json_args(args):
+ 
+ 
+ def main():
++    _validate_untrusted_args(sys.argv)
+     parser = get_argparser()
+     argv = sys.argv[1:]
+     args = parser.parse_args(argv)

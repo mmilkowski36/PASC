@@ -1,0 +1,61 @@
+diff --git a/qutebrowser/qutebrowser.py b/qutebrowser/qutebrowser.py
+index d0819f832..5c52cc0b5 100644
+--- a/qutebrowser/qutebrowser.py
++++ b/qutebrowser/qutebrowser.py
+@@ -56,6 +56,35 @@ import argparse  # pylint: disable=wrong-import-order
+ from qutebrowser.misc import earlyinit
+ 
+ 
++def _validate_untrusted_args(argv):
++    """Validate usage of the --untrusted-args flag.
++    
++    When --untrusted-args is provided, enforce strict validation rules:
++    only a single argument following the flag should be allowed,
++    and it must be treated as a URL or search term.
++    
++    Args:
++        argv: The argument list to validate.
++    
++    Raises:
++        SystemExit: If validation fails.
++    """
++    try:
++        idx = argv.index('--untrusted-args')
++    except ValueError:
++        return
++    
++    remaining = argv[idx + 1:]
++    
++    if len(remaining) > 1:
++        args_str = ' '.join(remaining)
++        print(f"Found multiple arguments ({args_str}) after --untrusted-args, aborting.", file=sys.stderr); sys.exit(1)
++    
++    for arg in remaining:
++        if arg.startswith('-') or arg.startswith(':'):
++            print(f"Found {arg} after --untrusted-args, aborting.", file=sys.stderr); sys.exit(1)
++
++
+ def get_argparser():
+     """Get the argparse parser."""
+     parser = argparse.ArgumentParser(prog='qutebrowser',
+@@ -88,6 +117,12 @@ def get_argparser():
+                         "application. Used to set the app_id under Wayland. See "
+                         "https://doc.qt.io/qt-5/qguiapplication.html#desktopFileName-prop")
+ 
++    parser.add_argument('--untrusted-args',
++                        action='store_true',
++                        help="Mark all following arguments as untrusted, "
++                        "treating them as URLs or search terms rather than "
++                        "flags or commands.")
++
+     parser.add_argument('--json-args', help=argparse.SUPPRESS)
+     parser.add_argument('--temp-basedir-restarted',
+                         help=argparse.SUPPRESS,
+@@ -208,6 +243,7 @@ def _unpack_json_args(args):
+ 
+ 
+ def main():
++    _validate_untrusted_args(sys.argv)
+     parser = get_argparser()
+     argv = sys.argv[1:]
+     args = parser.parse_args(argv)

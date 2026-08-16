@@ -1,0 +1,167 @@
+diff --git a/openlibrary/core/vendors.py b/openlibrary/core/vendors.py
+index da5748e14..79bcc4f36 100644
+--- a/openlibrary/core/vendors.py
++++ b/openlibrary/core/vendors.py
+@@ -316,6 +316,21 @@ class AmazonAPI:
+             ),
+         }
+ 
++        # Extract languages, excluding "Original Language" type and removing duplicates
++        languages = []
++        if edition_info and getattr(edition_info, 'languages', None):
++            languages_obj = edition_info.languages
++            display_values = getattr(languages_obj, 'display_values', []) or []
++            seen = set()
++            for lang in display_values:
++                display_value = getattr(lang, 'display_value', None)
++                lang_type = getattr(lang, 'type', None)
++                if display_value and lang_type != 'Original Language' and display_value not in seen:
++                    languages.append(display_value)
++                    seen.add(display_value)
++        if languages:
++            book['languages'] = languages
++
+         if is_dvd(book):
+             return {}
+         return book
+@@ -491,6 +506,7 @@ def clean_amazon_metadata_for_load(metadata: dict) -> dict:
+         'isbn_10',
+         'isbn_13',
+         'physical_format',
++        'languages',
+     ]
+     conforming_metadata = {}
+     for k in conforming_fields:
+diff --git a/test_languages.py b/test_languages.py
+new file mode 100644
+index 000000000..0b46a550f
+--- /dev/null
++++ b/test_languages.py
+@@ -0,0 +1,40 @@
++"""Test script to understand Amazon API language structure and serialization"""
++from dataclasses import dataclass
++from typing import Any
++
++# Mock the languages structure as described in PR description
++def create_mock_languages_data():
++    return {
++        'display_values': [
++            {'display_value': 'French', 'type': 'Published'},
++            {'display_value': 'French', 'type': 'Original Language'},
++            {'display_value': 'French', 'type': 'Unknown'},
++            {'display_value': 'English', 'type': 'Published'},
++        ],
++        'label': 'Language',
++        'locale': 'en_US',
++    }
++
++def extract_languages(languages_data):
++    """Extract unique display_value languages, excluding 'Original Language' type"""
++    if not languages_data:
++        return []
++    
++    languages = []
++    seen = set()
++    
++    for lang in languages_data.get('display_values', []):
++        if lang.get('type') == 'Original Language':
++            continue
++        display_value = lang.get('display_value')
++        if display_value and display_value not in seen:
++            languages.append(display_value)
++            seen.add(display_value)
++    
++    return languages
++
++# Test the extraction
++data = create_mock_languages_data()
++result = extract_languages(data)
++print(f"Extracted languages: {result}")
++# Expected: ['French', 'English']
+diff --git a/verify_implementation.py b/verify_implementation.py
+new file mode 100644
+index 000000000..c2a16e24c
+--- /dev/null
++++ b/verify_implementation.py
+@@ -0,0 +1,81 @@
++"""Verify the implementation with the sample data from PR description"""
++from dataclasses import dataclass
++from typing import Any, Optional
++
++# Mock classes to simulate Amazon API response
++@dataclass
++class DisplayValue:
++    display_value: str
++    type: str
++
++@dataclass
++class Languages:
++    display_values: list
++    label: str
++    locale: str
++
++@dataclass
++class ContentInfo:
++    languages: Optional[Languages] = None
++    pages_count: Any = None
++    publication_date: Any = None
++    edition: Any = None
++
++@dataclass
++class ItemInfo:
++    content_info: ContentInfo
++    by_line_info: Any = None
++    title: Any = None
++    classifications: Any = None
++
++@dataclass
++class Product:
++    item_info: ItemInfo
++    asin: str
++    images: Any = None
++    offers: Any = None
++
++# Import the serialize method
++from openlibrary.core.vendors import AmazonAPI
++
++# Create test data as described in PR description
++languages_data = {
++    'display_values': [
++        {'display_value': 'French', 'type': 'Published'},
++        {'display_value': 'French', 'type': 'Original Language'},
++        {'display_value': 'French', 'type': 'Unknown'},
++        {'display_value': 'English', 'type': 'Published'},
++    ],
++    'label': 'Language',
++    'locale': 'en_US',
++}
++
++# Create mock objects
++display_values = [DisplayValue(**d) for d in languages_data['display_values']]
++languages_obj = Languages(
++    display_values=display_values,
++    label=languages_data['label'],
++    locale=languages_data['locale']
++)
++content_info = ContentInfo(languages=languages_obj)
++item_info = ItemInfo(content_info=content_info)
++product = Product(item_info=item_info, asin='1234567890')
++
++# Test the serialize method
++result = AmazonAPI.serialize(product)
++print(f"Result: {result}")
++
++# Verify the expected output
++expected_languages = ['French', 'English']  # French (Published), French (Original Language excluded), French (Unknown - not Original Language so included), English (Published)
++# Actually, since "French" appears 3 times (2 non-Original Language types), and we skip duplicates, it should be ['French', 'English']
++
++# Let's trace through the logic:
++# 1. French, Published -> add 'French'
++# 2. French, Original Language -> skip (type == 'Original Language')
++# 3. French, Unknown -> add 'French' if not already in seen (but 'French' is already in seen)
++# 4. English, Published -> add 'English'
++
++print(f"Languages extracted: {result.get('languages', 'NOT FOUND')}")
++assert 'languages' in result, "languages key not found in result"
++assert result['languages'] == ['French', 'English'], f"Expected ['French', 'English'] but got {result['languages']}"
++print("✓ Test passed: Languages are correctly extracted without 'Original Language' and without duplicates")

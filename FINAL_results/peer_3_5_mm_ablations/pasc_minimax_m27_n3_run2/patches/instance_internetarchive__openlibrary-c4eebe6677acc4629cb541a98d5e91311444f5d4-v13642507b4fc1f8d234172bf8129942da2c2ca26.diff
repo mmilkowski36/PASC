@@ -1,0 +1,50 @@
+diff --git a/openlibrary/core/imports.py b/openlibrary/core/imports.py
+index fc96a03fc..72d33d322 100644
+--- a/openlibrary/core/imports.py
++++ b/openlibrary/core/imports.py
+@@ -1,7 +1,7 @@
+ """Interface to import queue.
+ """
+ from collections import defaultdict
+-from typing import Any
++from typing import Any, Iterable
+ 
+ import logging
+ import datetime
+@@ -18,6 +18,8 @@ from openlibrary.core import cache
+ 
+ logger = logging.getLogger("openlibrary.imports")
+ 
++STAGED_SOURCES = ('amazon', 'idb')
++
+ 
+ class Batch(web.storage):
+     @staticmethod
+@@ -113,6 +115,27 @@ class ImportItem(web.storage):
+ 
+         return None
+ 
++    @staticmethod
++    def find_staged_or_pending(
++        identifiers: list[str], sources: Iterable[str] = STAGED_SOURCES
++    ):
++        """
++        Find staged or pending import items matching the given identifiers and sources.
++
++        Generates ia_id values by combining each source and identifier in the form
++        {source}:{identifier}, then queries the import_item table for entries with
++        status either 'staged' or 'pending'.
++
++        :param identifiers: List of identifier strings (e.g., ISBNs)
++        :param sources: Iterable of source tags (defaults to STAGED_SOURCES)
++        :return: ResultSet containing matching rows from import_item table
++        """
++        ia_ids = [f"{source}:{identifier}" for source in sources for identifier in identifiers]
++        return db.query(
++            "SELECT * FROM import_item WHERE ia_id IN $ia_ids AND status IN ('staged', 'pending')",
++            vars={"ia_ids": ia_ids},
++        )
++
+     @staticmethod
+     def find_by_identifier(identifier):
+         result = db.where("import_item", ia_id=identifier)

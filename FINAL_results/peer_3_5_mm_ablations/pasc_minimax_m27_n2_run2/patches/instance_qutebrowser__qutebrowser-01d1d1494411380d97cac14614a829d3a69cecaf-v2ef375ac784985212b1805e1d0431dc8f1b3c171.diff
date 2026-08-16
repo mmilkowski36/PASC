@@ -1,0 +1,57 @@
+diff --git a/qutebrowser/utils/version.py b/qutebrowser/utils/version.py
+index b54e582f9..d127e7169 100644
+--- a/qutebrowser/utils/version.py
++++ b/qutebrowser/utils/version.py
+@@ -287,8 +287,8 @@ class ModuleInfo:
+         except (ImportError, ValueError):
+             self._installed = False
+             return
+-        else:
+-            self._installed = True
++
++        self._installed = True
+ 
+         for attribute_name in self._version_attributes:
+             if hasattr(module, attribute_name):
+@@ -297,6 +297,8 @@ class ModuleInfo:
+                 self._version = str(version)
+                 break
+ 
++        self._initialized = True
++
+     def get_version(self) -> Optional[str]:
+         """Finds the module version if it exists."""
+         if not self._initialized:
+@@ -323,14 +325,21 @@ class ModuleInfo:
+             or self.min_version is None
+         ):
+             return None
+-        return version < self.min_version
++        parsed_version = pkg_resources.parse_version(version)
++        parsed_min_version = pkg_resources.parse_version(self.min_version)
++        return parsed_version < parsed_min_version
+ 
++    def _reset_cache(self) -> None:
++        """Reset the cached module info so it can be recomputed."""
++        self._installed = False
++        self._version = None
++        self._initialized = False
+ 
+ MODULE_INFO: Mapping[str, ModuleInfo] = collections.OrderedDict([
+     (name, ModuleInfo(name, version_attributes, min_version))
+     for (name, version_attributes, min_version) in
+     (
+-        ('sip', ('SIP_VERSION_STR'), None),
++        ('sip', ('SIP_VERSION_STR',), None),
+         ('colorama', ('VERSION', '__version__'), None),
+         ('pypeg2', ('__version__',), None),
+         ('jinja2', ('__version__',), None),
+@@ -352,6 +361,8 @@ def _module_versions() -> Sequence[str]:
+     Return:
+         A list of lines with version info.
+     """
++    for mod_info in MODULE_INFO.values():
++        mod_info._reset_cache()
+     lines = []
+     for mod_info in MODULE_INFO.values():
+         if not mod_info.is_installed():

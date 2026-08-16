@@ -1,0 +1,62 @@
+diff --git a/lib/ansible/utils/vars.py b/lib/ansible/utils/vars.py
+index 9011b37779..50414237fa 100644
+--- a/lib/ansible/utils/vars.py
++++ b/lib/ansible/utils/vars.py
+@@ -19,7 +19,7 @@
+ from __future__ import (absolute_import, division, print_function)
+ __metaclass__ = type
+ 
+-import ast
++import keyword
+ import random
+ import uuid
+ 
+@@ -232,31 +232,35 @@ def load_options_vars(version):
+ 
+ def isidentifier(ident):
+     """
+-    Determines, if string is valid Python identifier using the ast module.
+-    Originally posted at: http://stackoverflow.com/a/29586366
+-    """
++    Determines if a string is a valid Python identifier.
+ 
++    Consistent behavior between Python 2 and Python 3:
++    - Non-ASCII characters are not allowed as valid identifiers
++    - "True", "False", "None" are treated as reserved keywords
++    - Built-in function names (e.g., "open", "print") are allowed
++    """
+     if not isinstance(ident, string_types):
+         return False
+ 
+-    try:
+-        root = ast.parse(ident)
+-    except SyntaxError:
+-        return False
+-
+-    if not isinstance(root, ast.Module):
++    # Empty strings are not valid identifiers
++    if not ident:
+         return False
+ 
+-    if len(root.body) != 1:
++    # Check for whitespace in the identifier
++    if any(c in ident for c in u' \t\n\r\f\v'):
+         return False
+ 
+-    if not isinstance(root.body[0], ast.Expr):
++    # First ensure the string is ASCII-only to match Python 2 behavior
++    try:
++        ident.encode('ascii')
++    except UnicodeEncodeError:
+         return False
+ 
+-    if not isinstance(root.body[0].value, ast.Name):
++    # Check if it's a valid identifier and not a keyword
++    if not ident.isidentifier():
+         return False
+ 
+-    if root.body[0].value.id != ident:
++    if keyword.iskeyword(ident):
+         return False
+ 
+     return True

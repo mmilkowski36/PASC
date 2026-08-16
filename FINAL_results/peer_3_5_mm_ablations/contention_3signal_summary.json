@@ -1,0 +1,53 @@
+{
+  "run1_73_subset": {
+    "n": 73,
+    "per_N": {
+      "N=2": {
+        "n": 73,
+        "co_edit": 13,
+        "any_destructive": 9,
+        "sed_reversal": 0
+      },
+      "N=3": {
+        "n": 73,
+        "co_edit": 25,
+        "any_destructive": 20,
+        "sed_reversal": 3
+      },
+      "N=5": {
+        "n": 73,
+        "co_edit": 40,
+        "any_destructive": 35,
+        "sed_reversal": 1
+      }
+    }
+  },
+  "run2_local76": {
+    "n": 76,
+    "per_N": {
+      "N=2": {
+        "n": 76,
+        "co_edit": 12,
+        "any_destructive": 7,
+        "sed_reversal": 0
+      },
+      "N=3": {
+        "n": 76,
+        "co_edit": 23,
+        "any_destructive": 18,
+        "sed_reversal": 1
+      },
+      "N=5": {
+        "n": 76,
+        "co_edit": 39,
+        "any_destructive": 34,
+        "sed_reversal": 4
+      }
+    }
+  },
+  "definitions": {
+    "co_edit": "n_contested_files >= 1 (at least one file edited by >=2 agents)",
+    "any_destructive": "any_destructive_signal flag (OR of full_rewrite, sed_reversal, alternation, shared_lines)",
+    "sed_reversal": "has_sed_reversal flag (one agent's sed substitution reversed by another)"
+  }
+}

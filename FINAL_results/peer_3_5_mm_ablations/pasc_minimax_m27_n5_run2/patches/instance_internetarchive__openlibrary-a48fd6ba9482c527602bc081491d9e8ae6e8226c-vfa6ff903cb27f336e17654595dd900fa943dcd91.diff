@@ -1,0 +1,391 @@
+diff --git a/openlibrary/plugins/worksearch/code.py b/openlibrary/plugins/worksearch/code.py
+index f07078e6d..bd1b1a8c4 100644
+--- a/openlibrary/plugins/worksearch/code.py
++++ b/openlibrary/plugins/worksearch/code.py
+@@ -5,7 +5,7 @@ import logging
+ import random
+ import re
+ import string
+-from typing import List, Tuple, Any, Union, Optional, Iterable, Dict
++from typing import List, Tuple, Any, Union, Optional, Iterable, Dict, Generator
+ from unicodedata import normalize
+ from json import JSONDecodeError
+ import requests
+@@ -142,6 +142,7 @@ DEFAULT_SEARCH_FIELDS = {
+     'ia',
+     'has_fulltext',
+     'first_publish_year',
++    'first_edition',
+     'cover_i',
+     'cover_edition_key',
+     'public_scan_b',
+@@ -227,6 +228,70 @@ def get_language_name(code):
+     return lang.name if lang else "'%s' unknown" % code
+ 
+ 
++def process_facet(
++    field: str, facets: Iterable[tuple[str, int]]
++) -> Generator[tuple[str, str, int], None, None]:
++    """
++    Processes raw Solr facet data for one field, handling boolean facets,
++    splitting author facets into ID and name, and translating language codes.
++
++    Args:
++        field: the name of the facet field
++        facets: a flat iterable of (value, count) pairs for that field
++
++    Yields:
++        tuple of (key, display, count)
++    """
++    if field == 'has_fulltext':  # boolean facets
++        for value, count in facets:
++            if count == 0:
++                continue
++            display = 'yes' if value == 'true' else 'no'
++            yield (value, display, count)
++    else:
++        for value, count in facets:
++            if count == 0:
++                continue
++            if field == 'author_key':
++                key, display = read_author_facet(value)
++                yield (key, display, count)
++            elif field == 'language':
++                yield (value, get_language_name(value), count)
++            else:
++                yield (value, value, count)
++
++
++def process_facet_counts(
++    facet_fields: dict[str, list]
++) -> Generator[tuple[str, list[tuple[str, str, int]]], None, None]:
++    """
++    Iterates over all facet fields from Solr's JSON response, renames
++    "author_facet" to "author_key", groups the raw lists into pairs,
++    and delegates to process_facet for each field.
++
++    Args:
++        facet_fields: a dictionary where each key is a field name and
++                      each value is a flat list of [value1, count1, value2, count2, ...]
++
++    Yields:
++        tuple of (field_name, list of (key, display, count) tuples)
++    """
++    for name, values in facet_fields.items():
++        if name == 'author_facet':
++            name = 'author_key'
++
++        # Group flat list into pairs (value, count)
++        pairs = list(zip(values[0::2], values[1::2]))
++
++        # Convert counts to int if they're strings
++        processed = [
++            (key, display, int(count) if isinstance(count, str) else count)
++            for key, display, count in process_facet(name, pairs)
++        ]
++
++        yield (name, processed)
++
++
+ def read_facets(root):
+     e_facet_counts = root.find("lst[@name='facet_counts']")
+     e_facet_fields = e_facet_counts.find("lst[@name='facet_fields']")
+@@ -541,8 +606,7 @@ def run_solr_query(
+     if sort:
+         params.append(('sort', sort))
+ 
+-    if 'wt' in param:
+-        params.append(('wt', param.get('wt')))
++    params.append(('wt', param.get('wt', 'json')))
+     url = f'{solr_select_url}?{urlencode(params)}'
+ 
+     response = execute_solr_query(solr_select_url, params)
+@@ -556,42 +620,53 @@ def do_search(param, sort, page=1, rows=100, spellcheck_count=None):
+     (solr_result, solr_select, q_list) = run_solr_query(
+         param, rows, page, sort, spellcheck_count
+     )
+-    is_bad = False
+-    if not solr_result or solr_result.startswith(b'<html'):
+-        is_bad = True
+-    if not is_bad:
+-        try:
+-            root = XML(solr_result)
+-        except XMLSyntaxError:
+-            is_bad = True
+-    if is_bad:
++    
++    if not solr_result:
++        return web.storage(
++            facet_counts={},
++            docs=[],
++            is_advanced=bool(param.get('q')),
++            num_found=0,
++            solr_select=solr_select,
++            q_list=q_list,
++            error=None,
++            spellcheck={},
++        )
++    
++    try:
++        result = json.loads(solr_result)
++    except (ValueError, JSONDecodeError):
+         m = re_pre.search(solr_result)
+         return web.storage(
+-            facet_counts=None,
++            facet_counts={},
+             docs=[],
+             is_advanced=bool(param.get('q')),
+             num_found=None,
+             solr_select=solr_select,
+             q_list=q_list,
+             error=(web.htmlunquote(m.group(1)) if m else solr_result),
++            spellcheck={},
+         )
+-
+-    spellcheck = root.find("lst[@name='spellcheck']")
++    
++    response = result.get('response', {})
++    spellcheck = result.get('spellcheck', {})
+     spell_map = {}
+-    if spellcheck is not None and len(spellcheck):
+-        for e in spellcheck.find("lst[@name='suggestions']"):
+-            assert e.tag == 'lst'
+-            a = e.attrib['name']
+-            if a in spell_map or a in ('sqrt', 'edition_count'):
+-                continue
+-            spell_map[a] = [i.text for i in e.find("arr[@name='suggestion']")]
+-
+-    docs = root.find('result')
++    if 'suggestions' in spellcheck:
++        for suggestion in spellcheck['suggestions']:
++            a = suggestion.get('word', '')
++            if a not in spell_map and a not in ('sqrt', 'edition_count'):
++                spell_map[a] = suggestion.get('suggestion', [])
++    
++    facet_counts = {}
++    if 'facet_counts' in result and 'facet_fields' in result['facet_counts']:
++        for name, values in process_facet_counts(result['facet_counts']['facet_fields']):
++            facet_counts[name] = values
++    
+     return web.storage(
+-        facet_counts=read_facets(root),
+-        docs=docs,
++        facet_counts=facet_counts,
++        docs=response.get('docs', []),
+         is_advanced=bool(param.get('q')),
+-        num_found=(int(docs.attrib['numFound']) if docs is not None else None),
++        num_found=response.get('numFound', 0),
+         solr_select=solr_select,
+         q_list=q_list,
+         error=None,
+@@ -599,86 +674,127 @@ def do_search(param, sort, page=1, rows=100, spellcheck_count=None):
+     )
+ 
+ 
+-def get_doc(doc):  # called from work_search template
+-    e_ia = doc.find("arr[@name='ia']")
+-    e_id_project_gutenberg = doc.find("arr[@name='id_project_gutenberg']") or []
+-    e_id_librivox = doc.find("arr[@name='id_librivox']") or []
+-    e_id_standard_ebooks = doc.find("arr[@name='id_standard_ebooks']") or []
+-    e_id_openstax = doc.find("arr[@name='id_openstax']") or []
+-
+-    first_pub = None
+-    e_first_pub = doc.find("int[@name='first_publish_year']")
+-    if e_first_pub is not None:
+-        first_pub = e_first_pub.text
+-    e_first_edition = doc.find("str[@name='first_edition']")
+-    first_edition = None
+-    if e_first_edition is not None:
+-        first_edition = e_first_edition.text
+-
+-    work_subtitle = None
+-    e_subtitle = doc.find("str[@name='subtitle']")
+-    if e_subtitle is not None:
+-        work_subtitle = e_subtitle.text
+-
+-    if doc.find("arr[@name='author_key']") is None:
+-        assert doc.find("arr[@name='author_name']") is None
+-        authors = []
++def get_doc(doc) -> web.storage:
++    """Called from work_search template. Works with both XML elements and JSON dicts."""
++    # Check if doc is a dict (JSON response) or lxml element (XML response)
++    is_dict = isinstance(doc, dict)
++    
++    def get_val(key, default=None, is_list=False, list_key=None):
++        """Helper to get values from both dict and lxml element."""
++        if is_dict:
++            val = doc.get(key, default)
++            if is_list and val is not None and not isinstance(val, list):
++                return [val] if val else []
++            return val if val is not None else default
++        else:
++            # lxml element
++            if is_list:
++                e = doc.find(f"arr[@name='{list_key or key}']")
++                if e is not None:
++                    return [e.text for e in e]
++                return default
++            else:
++                e = doc.find(f"str[@name='{key}']")
++                if e is None:
++                    e = doc.find(f"int[@name='{key}']")
++                if e is None:
++                    e = doc.find(f"bool[@name='{key}']")
++                if e is not None:
++                    return e.text
++                return default
++    
++    def get_list(key):
++        return get_val(key, is_list=True)
++    
++    key = get_val('key', '') or ''
++    title = get_val('title', '') or ''
++    edition_count = int(get_val('edition_count', 0) or 0)
++    
++    # Handle ia
++    ia = get_list('ia')
++    if ia is None:
++        ia = []
++    
++    # Handle has_fulltext
++    has_fulltext_val = get_val('has_fulltext')
++    has_fulltext = has_fulltext_val == True or has_fulltext_val == 'true'
++    
++    # Handle public_scan
++    public_scan_val = get_val('public_scan_b')
++    if public_scan_val is not None:
++        public_scan = public_scan_val == True or public_scan_val == 'true'
+     else:
+-        ak = [e.text for e in doc.find("arr[@name='author_key']")]
+-        an = [e.text for e in doc.find("arr[@name='author_name']")]
+-        authors = [
+-            web.storage(
+-                key=key,
+-                name=name,
+-                url="/authors/{}/{}".format(
+-                    key, (urlsafe(name) if name is not None else 'noname')
+-                ),
+-            )
+-            for key, name in zip(ak, an)
+-        ]
+-    cover = doc.find("str[@name='cover_edition_key']")
+-    languages = doc.find("arr[@name='language']")
+-    e_public_scan = doc.find("bool[@name='public_scan_b']")
+-    e_lending_edition = doc.find("str[@name='lending_edition_s']")
+-    e_lending_identifier = doc.find("str[@name='lending_identifier_s']")
+-    e_collection = doc.find("str[@name='ia_collection_s']")
+-    collections = set()
+-    if e_collection is not None:
+-        collections = set(e_collection.text.split(';'))
+-
+-    doc = web.storage(
+-        key=doc.find("str[@name='key']").text,
+-        title=doc.find("str[@name='title']").text,
+-        edition_count=int(doc.find("int[@name='edition_count']").text),
+-        ia=[e.text for e in (e_ia if e_ia is not None else [])],
+-        has_fulltext=(doc.find("bool[@name='has_fulltext']").text == 'true'),
+-        public_scan=(
+-            (e_public_scan.text == 'true')
+-            if e_public_scan is not None
+-            else (e_ia is not None)
+-        ),
+-        lending_edition=(
+-            e_lending_edition.text if e_lending_edition is not None else None
+-        ),
+-        lending_identifier=(
+-            e_lending_identifier.text if e_lending_identifier is not None else None
+-        ),
++        public_scan = bool(ia)
++    
++    # Handle lending fields
++    lending_edition = get_val('lending_edition_s')
++    lending_identifier = get_val('lending_identifier_s')
++    
++    # Handle collections
++    collections_raw = get_val('ia_collection_s', '')
++    collections = set(collections_raw.split(';')) if collections_raw else set()
++    
++    # Handle authors
++    author_keys = get_list('author_key') or []
++    author_names = get_list('author_name') or []
++    authors = [
++        web.storage(
++            key=k,
++            name=n,
++            url="/authors/{}/{}".format(
++                k, (urlsafe(n) if n is not None else 'noname')
++            ),
++        )
++        for k, n in zip(author_keys, author_names)
++    ]
++    
++    # Handle cover edition key
++    cover_edition_key = get_val('cover_edition_key')
++    
++    # Handle first_publish_year
++    first_publish_year = get_val('first_publish_year')
++    
++    # Handle first_edition
++    first_edition = get_val('first_edition')
++    
++    # Handle subtitle
++    subtitle = get_val('subtitle')
++    
++    # Handle languages
++    languages = get_list('language')
++    if languages is None:
++        languages = []
++    
++    # Handle ID fields
++    id_project_gutenberg = get_list('id_project_gutenberg')
++    id_librivox = get_list('id_librivox')
++    id_standard_ebooks = get_list('id_standard_ebooks')
++    id_openstax = get_list('id_openstax')
++    
++    result = web.storage(
++        key=key,
++        title=title,
++        edition_count=edition_count,
++        ia=ia,
++        has_fulltext=has_fulltext,
++        public_scan=public_scan,
++        lending_edition=lending_edition,
++        lending_identifier=lending_identifier,
+         collections=collections,
+         authors=authors,
+-        first_publish_year=first_pub,
++        first_publish_year=first_publish_year,
+         first_edition=first_edition,
+-        subtitle=work_subtitle,
+-        cover_edition_key=(cover.text if cover is not None else None),
+-        languages=languages and [lang.text for lang in languages],
+-        id_project_gutenberg=[e.text for e in e_id_project_gutenberg],
+-        id_librivox=[e.text for e in e_id_librivox],
+-        id_standard_ebooks=[e.text for e in e_id_standard_ebooks],
+-        id_openstax=[e.text for e in e_id_openstax],
++        subtitle=subtitle,
++        cover_edition_key=cover_edition_key,
++        languages=languages,
++        id_project_gutenberg=id_project_gutenberg or [],
++        id_librivox=id_librivox or [],
++        id_standard_ebooks=id_standard_ebooks or [],
++        id_openstax=id_openstax or [],
+     )
+-
+-    doc.url = doc.key + '/' + urlsafe(doc.title)
+-    return doc
+-
++    
++    result.url = result.key + '/' + urlsafe(result.title)
++    return result
+ 
+ def work_object(w):  # called by works_by_author
+     ia = w.get('ia', [])
+@@ -853,6 +969,7 @@ def works_by_author(
+                     'has_fulltext',
+                     'language',
+                     'first_publish_year',
++    'first_edition',
+                     'public_scan_b',
+                     'lending_edition_s',
+                     'lending_identifier_s',

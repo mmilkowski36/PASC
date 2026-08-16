@@ -1,0 +1,35 @@
+diff --git a/lib/ansible/module_utils/facts/system/pkg_mgr.py b/lib/ansible/module_utils/facts/system/pkg_mgr.py
+index bca283a8aa..e150ec8384 100644
+--- a/lib/ansible/module_utils/facts/system/pkg_mgr.py
++++ b/lib/ansible/module_utils/facts/system/pkg_mgr.py
+@@ -77,13 +77,24 @@ class PkgMgrFactCollector(BaseFactCollector):
+                 if int(collected_facts['ansible_distribution_major_version']) < 23:
+                     if self._pkg_mgr_exists('yum'):
+                         pkg_mgr_name = 'yum'
+-                elif int(collected_facts['ansible_distribution_major_version']) >= 39:
+-                    # /usr/bin/dnf is planned to be a symlink to /usr/bin/dnf5
+-                    if self._pkg_mgr_exists('dnf'):
+-                        pkg_mgr_name = 'dnf5'
+                 else:
+-                    if self._pkg_mgr_exists('dnf'):
+-                        pkg_mgr_name = 'dnf'
++                    # For Fedora 23 and later, check /usr/bin/dnf first,
++                    # then fall back to /usr/bin/microdnf if dnf doesn't exist.
++                    # Use os.path.realpath() to determine if it points to dnf5.
++                    if os.path.exists('/usr/bin/dnf'):
++                        # /usr/bin/dnf exists, determine version via realpath
++                        if os.path.realpath('/usr/bin/dnf') == '/usr/bin/dnf5':
++                            pkg_mgr_name = 'dnf5'
++                        else:
++                            pkg_mgr_name = 'dnf'
++                    elif os.path.exists('/usr/bin/microdnf'):
++                        # /usr/bin/dnf doesn't exist but /usr/bin/microdnf does
++                        # Determine version via realpath
++                        if os.path.realpath('/usr/bin/microdnf') == '/usr/bin/dnf5':
++                            pkg_mgr_name = 'dnf5'
++                        else:
++                            pkg_mgr_name = 'dnf'
++                    # else: neither dnf nor microdnf exists, leave as 'unknown'
+             except ValueError:
+                 # If there's some new magical Fedora version in the future,
+                 # just default to dnf

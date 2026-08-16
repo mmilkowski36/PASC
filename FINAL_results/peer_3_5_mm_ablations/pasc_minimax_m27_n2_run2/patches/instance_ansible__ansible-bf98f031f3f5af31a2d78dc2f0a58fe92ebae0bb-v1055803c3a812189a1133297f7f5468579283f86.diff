@@ -1,0 +1,216 @@
+diff --git a/lib/ansible/module_utils/basic.py b/lib/ansible/module_utils/basic.py
+index 608f39017d..4a31b7658f 100644
+--- a/lib/ansible/module_utils/basic.py
++++ b/lib/ansible/module_utils/basic.py
+@@ -28,6 +28,13 @@ FILE_ATTRIBUTES = {
+     'Z': 'compresseddirty',
+ }
+ 
++NO_MODIFY_KEYS = frozenset([
++    "msg", "exception", "warnings", "deprecations", "failed", "skipped",
++    "changed", "rc", "stdout", "stderr", "elapsed", "path", "location",
++    "content_type"
++])
++
++
+ # Ansible modules can be written in any language.
+ # The functions available here can be used to do many common tasks,
+ # to simplify development of Python modules.
+@@ -427,6 +434,176 @@ def remove_values(value, no_log_strings):
+     return new_value
+ 
+ 
++def _sanitize_keys_conditions(key, no_log_strings, ignore_keys):
++    """
++    Helper function for :meth:`sanitize_keys`.
++
++    Sanitizes a key name if it contains no_log_strings.
++
++    :arg key: The key to sanitize
++    :arg no_log_strings: list of strings which must be stripped from keys
++    :arg ignore_keys: frozenset of keys to not sanitize
++    :returns: The sanitized key or the original key if it should be preserved
++    """
++    # Non-string keys pass through unchanged
++    if not isinstance(key, (text_type, binary_type)):
++        return key
++
++    # Need native str type for comparisons
++    native_key = key
++    if isinstance(key, text_type):
++        key_is_text = True
++        if PY2:
++            native_key = to_bytes(key, errors='surrogate_or_strict')
++    elif isinstance(key, binary_type):
++        key_is_text = False
++        if PY3:
++            native_key = to_text(key, errors='surrogate_or_strict')
++    else:
++        return key
++
++    # Check if key exactly matches any no_log_string - replace with sentinel
++    if native_key in no_log_strings:
++        return 'VALUE_SPECIFIED_IN_NO_LOG_PARAMETER'
++
++    # Check if key contains any no_log_string - replace the substring with ********
++    for omit_me in no_log_strings:
++        if omit_me in native_key:
++            native_key = native_key.replace(omit_me, '*' * 8)
++
++    # Convert back to original type
++    if key_is_text and isinstance(native_key, binary_type):
++        return to_text(native_key, encoding='utf-8', errors='surrogate_then_replace')
++    elif not key_is_text and isinstance(native_key, text_type):
++        return to_bytes(native_key, encoding='utf-8', errors='surrogate_then_replace')
++    else:
++        return native_key
++def sanitize_keys(obj, no_log_strings, ignore_keys=frozenset()):
++    """
++    Sanitize keys in a container object.
++
++    :arg obj: The container object to sanitize
++    :arg no_log_strings: Iterable of strings whose occurrences in key names
++        must be masked.
++    :arg ignore_keys: Frozenset of key names that should not be sanitized.
++        Defaults to an empty frozenset.
++    :returns: A copy of obj with keys sanitized according to policy.
++
++    This function traverses container structures and produces a new container
++    in which any key names matching or containing sensitive strings from
++    no_log_strings are cleaned, except for keys explicitly listed in ignore_keys
++    or prefixed with '_ansible'.
++    """
++    OMIT = 'VALUE_SPECIFIED_IN_NO_LOG_PARAMETER'
++
++    # Convert no_log_strings to native strings
++    no_log_strings = [to_native(s, errors='surrogate_or_strict') for s in no_log_strings]
++
++    def sanitized_key(key):
++        """Determine the sanitized key based on no_log_strings matches."""
++        # Non-string keys pass through unchanged
++        if not isinstance(key, (text_type, binary_type)):
++            return key
++
++        # Need native str type for comparisons
++        native_key = key
++        if isinstance(key, text_type):
++            key_is_text = True
++            if PY2:
++                native_key = to_bytes(key, errors='surrogate_or_strict')
++        elif isinstance(key, binary_type):
++            key_is_text = False
++            if PY3:
++                native_key = to_text(key, errors='surrogate_or_strict')
++
++        # Check if key should be ignored
++        key_str = native_key if isinstance(native_key, str) else native_key
++        if key_str in ignore_keys or key_str.startswith('_ansible'):
++            return key
++
++        # Check if key exactly matches any no_log_string - replace with sentinel
++        if native_key in no_log_strings:
++            return OMIT
++
++        # Check if key contains any no_log_string - replace the substring with ********
++        for omit_me in no_log_strings:
++            if omit_me in native_key:
++                native_key = native_key.replace(omit_me, '*' * 8)
++
++        # Convert back to original type
++        if key_is_text and isinstance(native_key, binary_type):
++            return to_text(native_key, encoding='utf-8', errors='surrogate_then_replace')
++        elif not key_is_text and isinstance(native_key, text_type):
++            return to_bytes(native_key, encoding='utf-8', errors='surrogate_then_replace')
++        else:
++            return native_key
++
++    def process_mapping(mapping):
++        """Process a mapping (dict-like) object, sanitizing keys."""
++        if isinstance(mapping, MutableMapping):
++            new_obj = type(mapping)()
++        else:
++            new_obj = {}
++        
++        for key, value in mapping.items():
++            new_key = sanitized_key(key)
++            new_value = sanitize_keys(value, no_log_strings, ignore_keys)
++            new_obj[new_key] = new_value
++        
++        return new_obj
++
++    def process_sequence(seq):
++        """Process a sequence (list-like) object."""
++        new_obj = type(seq)() if isinstance(seq, MutableSequence) else []
++        for elem in seq:
++            new_elem = sanitize_keys(elem, no_log_strings, ignore_keys)
++            new_obj.append(new_elem)
++        return new_obj
++
++    def process_set(set_obj):
++        """Process a set object."""
++        if isinstance(set_obj, MutableSet):
++            new_obj = type(set_obj)()
++        else:
++            new_obj = set()
++        for elem in set_obj:
++            new_elem = sanitize_keys(elem, no_log_strings, ignore_keys)
++            new_obj.add(new_elem)
++        return new_obj
++
++    # Handle non-container objects - return unchanged
++    if isinstance(obj, (text_type, binary_type)):
++        # Strings pass through unchanged
++        return obj
++
++    if not isinstance(obj, (Mapping, Sequence, Set)):
++        # Scalars (numbers, bool, None, datetime, etc.) pass through unchanged
++        return obj
++
++    # Handle tuples - they are immutable so process recursively, sanitizing any dicts inside
++    if isinstance(obj, tuple):
++        return tuple(sanitize_keys(e, no_log_strings, ignore_keys) for e in obj)
++
++    # Handle frozensets - they are immutable so process recursively
++    if isinstance(obj, frozenset):
++        return frozenset(sanitize_keys(e, no_log_strings, ignore_keys) for e in obj)
++
++    # Handle mappings (dicts)
++    if isinstance(obj, Mapping):
++        return process_mapping(obj)
++
++    # Handle mutable sequences (lists)
++    if isinstance(obj, Sequence):
++        return process_sequence(obj)
++
++    # Handle sets
++    if isinstance(obj, Set):
++        return process_set(obj)
++
++    return obj
++
++
++
+ def heuristic_log_sanitize(data, no_log_values=None):
+     ''' Remove strings that look like passwords from log messages '''
+     # Currently filters:
+diff --git a/lib/ansible/plugins/action/uri.py b/lib/ansible/plugins/action/uri.py
+index 4f13ef64dd..95ddcf24b6 100644
+--- a/lib/ansible/plugins/action/uri.py
++++ b/lib/ansible/plugins/action/uri.py
+@@ -11,6 +11,7 @@ import os
+ 
+ from ansible.errors import AnsibleError, AnsibleAction, _AnsibleActionDone, AnsibleActionFail
+ from ansible.module_utils._text import to_native
++from ansible.module_utils.basic import sanitize_keys, NO_MODIFY_KEYS
+ from ansible.module_utils.common.collections import Mapping
+ from ansible.module_utils.parsing.convert_bool import boolean
+ from ansible.module_utils.six import text_type
+@@ -84,6 +85,8 @@ class ActionModule(ActionBase):
+             new_module_args.update(kwargs)
+ 
+             result.update(self._execute_module('uri', module_args=new_module_args, task_vars=task_vars, wrap_async=self._task.async_val))
++            if self._task.args.get('no_log_values'):
++                result = sanitize_keys(result, self._task.args.get('no_log_values'), ignore_keys=NO_MODIFY_KEYS)
+         except AnsibleAction as e:
+             result.update(e.result)
+         finally:

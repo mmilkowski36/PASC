@@ -1,0 +1,23 @@
+{
+  "config": "ablations/silent_n50",
+  "model": "MiniMax-M2.7-highspeed",
+  "set": "swe_bench_pro_python subsample (50 instances)",
+  "instances": 50,
+  "trajectories": 100,
+  "steps": 7552,
+  "api_calls": 7628,
+  "input_tokens": 8768387,
+  "output_tokens": 2313921,
+  "cost_usd_total": 5.4072,
+  "cost_per_instance_usd": 0.1081,
+  "tokens_per_instance": {
+    "input": 175367.7,
+    "output": 46278.4
+  },
+  "pricing_per_token": {
+    "input": 3e-07,
+    "output": 1.2e-06
+  },
+  "pass": 28,
+  "cost_per_pass_usd": 0.1931
+}

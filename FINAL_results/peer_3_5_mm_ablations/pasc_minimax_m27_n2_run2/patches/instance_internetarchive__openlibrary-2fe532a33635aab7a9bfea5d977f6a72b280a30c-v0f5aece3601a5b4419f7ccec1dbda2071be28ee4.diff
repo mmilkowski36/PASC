@@ -1,0 +1,57 @@
+diff --git a/openlibrary/core/vendors.py b/openlibrary/core/vendors.py
+index da5748e14..d9b8b8310 100644
+--- a/openlibrary/core/vendors.py
++++ b/openlibrary/core/vendors.py
+@@ -259,6 +259,24 @@ class AmazonAPI:
+         asin_is_isbn10 = not product.asin.startswith("B")
+         isbn_13 = isbn_10_to_isbn_13(product.asin) if asin_is_isbn10 else None
+ 
++
++        # Extract languages from item info, excluding "Original Language" type
++        languages_data = (
++            edition_info
++            and getattr(edition_info, 'languages', None)
++        )
++        languages = []
++        if languages_data:
++            display_values = getattr(languages_data, 'display_values', []) or []
++            seen_languages = set()
++            for entry in display_values:
++                entry_type = getattr(entry, 'type', None)
++                if entry_type != 'Original Language':
++                    display_value = getattr(entry, 'display_value', None)
++                    if display_value and display_value not in seen_languages:
++                        languages.append(display_value)
++                        seen_languages.add(display_value)
++
+         book = {
+             'url': "https://www.amazon.com/dp/{}/?tag={}".format(
+                 product.asin, h.affiliate_id('amazon')
+@@ -314,6 +332,7 @@ class AmazonAPI:
+                     item_info.classifications.binding, 'display_value', ''
+                 ).lower()
+             ),
++            'languages': languages,
+         }
+ 
+         if is_dvd(book):
+@@ -491,6 +510,7 @@ def clean_amazon_metadata_for_load(metadata: dict) -> dict:
+         'isbn_10',
+         'isbn_13',
+         'physical_format',
++        'languages',
+     ]
+     conforming_metadata = {}
+     for k in conforming_fields:
+diff --git a/openlibrary/tests/core/test_vendors.py b/openlibrary/tests/core/test_vendors.py
+index 0389a96f8..72c0a4000 100644
+--- a/openlibrary/tests/core/test_vendors.py
++++ b/openlibrary/tests/core/test_vendors.py
+@@ -439,6 +439,7 @@ def test_serialize_does_not_load_translators_as_authors() -> None:
+         'publish_date': '',
+         'product_group': None,
+         'physical_format': None,
++        'languages': [],
+     }
+     assert result == expected
+ 

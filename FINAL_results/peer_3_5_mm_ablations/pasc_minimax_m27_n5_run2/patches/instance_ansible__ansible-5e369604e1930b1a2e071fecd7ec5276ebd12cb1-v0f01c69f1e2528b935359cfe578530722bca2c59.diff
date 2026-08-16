@@ -1,0 +1,166 @@
+diff --git a/lib/ansible/executor/process/worker.py b/lib/ansible/executor/process/worker.py
+index 4e70a342ed..d866f2e7f7 100644
+--- a/lib/ansible/executor/process/worker.py
++++ b/lib/ansible/executor/process/worker.py
+@@ -125,15 +125,7 @@ class WorkerProcess(multiprocessing_context.Process):  # type: ignore[name-defin
+         except BaseException as e:
+             self._hard_exit(e)
+         finally:
+-            # This is a hack, pure and simple, to work around a potential deadlock
+-            # in ``multiprocessing.Process`` when flushing stdout/stderr during process
+-            # shutdown. We have various ``Display`` calls that may fire from a fork
+-            # so we cannot do this early. Instead, this happens at the very end
+-            # to avoid that deadlock, by simply side stepping it. This should not be
+-            # treated as a long term fix.
+-            # TODO: Evaluate overhauling ``Display`` to not write directly to stdout
+-            # and evaluate migrating away from the ``fork`` multiprocessing start method.
+-            sys.stdout = sys.stderr = open(os.devnull, 'w')
++            pass
+ 
+     def _run(self):
+         '''
+@@ -146,6 +138,9 @@ class WorkerProcess(multiprocessing_context.Process):  # type: ignore[name-defin
+         # pr = cProfile.Profile()
+         # pr.enable()
+ 
++        # Set the queue for Display so messages go to the parent process
++        display.set_queue(self._final_q)
++
+         try:
+             # execute the task and build a TaskResult from the result
+             display.debug("running TaskExecutor() for %s/%s" % (self._host, self._task))
+diff --git a/lib/ansible/executor/task_queue_manager.py b/lib/ansible/executor/task_queue_manager.py
+index 8725a38059..5be1b5500e 100644
+--- a/lib/ansible/executor/task_queue_manager.py
++++ b/lib/ansible/executor/task_queue_manager.py
+@@ -57,6 +57,11 @@ class CallbackSend:
+         self.args = args
+         self.kwargs = kwargs
+ 
++class DisplaySend:
++    def __init__(self, *args, **kwargs):
++        self.args = args
++        self.kwargs = kwargs
++
+ 
+ class FinalQueue(multiprocessing.queues.Queue):
+     def __init__(self, *args, **kwargs):
+@@ -78,6 +83,11 @@ class FinalQueue(multiprocessing.queues.Queue):
+             tr,
+             block=False
+         )
++    def send_display(self, *args, **kwargs):
++        self.put(
++            DisplaySend(*args, **kwargs),
++            block=False
++        )
+ 
+ 
+ class AnsibleEndPlay(Exception):
+@@ -337,6 +347,8 @@ class TaskQueueManager:
+         self.terminate()
+         self._final_q.close()
+         self._cleanup_processes()
++        sys.stdout.flush()
++        sys.stderr.flush()
+ 
+     def _cleanup_processes(self):
+         if hasattr(self, '_workers'):
+diff --git a/lib/ansible/plugins/strategy/__init__.py b/lib/ansible/plugins/strategy/__init__.py
+index 1d703ac6a0..b21c1d0d30 100644
+--- a/lib/ansible/plugins/strategy/__init__.py
++++ b/lib/ansible/plugins/strategy/__init__.py
+@@ -41,7 +41,7 @@ from ansible.executor import action_write_locks
+ from ansible.executor.play_iterator import IteratingStates, FailedStates
+ from ansible.executor.process.worker import WorkerProcess
+ from ansible.executor.task_result import TaskResult
+-from ansible.executor.task_queue_manager import CallbackSend
++from ansible.executor.task_queue_manager import CallbackSend, DisplaySend
+ from ansible.module_utils.six import string_types
+ from ansible.module_utils._text import to_text
+ from ansible.module_utils.connection import Connection, ConnectionError
+@@ -122,6 +122,8 @@ def results_thread_main(strategy):
+                         strategy.normalize_task_result(arg)
+                         break
+                 strategy._tqm.send_callback(result.method_name, *result.args, **result.kwargs)
++            elif isinstance(result, DisplaySend):
++                display.display(*result.args, **result.kwargs)
+             elif isinstance(result, TaskResult):
+                 strategy.normalize_task_result(result)
+                 with strategy._results_lock:
+diff --git a/lib/ansible/utils/display.py b/lib/ansible/utils/display.py
+index b9d246543d..7106b590ef 100644
+--- a/lib/ansible/utils/display.py
++++ b/lib/ansible/utils/display.py
+@@ -29,6 +29,7 @@ import random
+ import subprocess
+ import sys
+ import textwrap
++import threading
+ import time
+ 
+ from struct import unpack, pack
+@@ -205,6 +206,9 @@ class Display(metaclass=Singleton):
+         self.columns = None
+         self.verbosity = verbosity
+ 
++        self._lock = threading.Lock()
++        self._final_q = None
++
+         # list of all deprecation messages to prevent duplicate display
+         self._deprecations = {}
+         self._warns = {}
+@@ -230,6 +234,16 @@ class Display(metaclass=Singleton):
+ 
+         self._set_column_width()
+ 
++    def set_queue(self, queue):
++        # In parent, _final_q is None and _queue_set_pid is not set
++        # In workers after fork, _final_q is initially None
++        # After first worker calls set_queue, _final_q is set and _queue_set_pid is set
++        # If parent tries to call after worker, it should raise
++        if hasattr(self, '_queue_set_pid') and os.getpid() != self._queue_set_pid:
++            raise RuntimeError("Display.set_queue cannot be called in the parent process")
++        self._queue_set_pid = os.getpid()
++        self._final_q = queue
++
+     def set_cowsay_info(self):
+         if C.ANSIBLE_NOCOWS:
+             return
+@@ -247,6 +261,11 @@ class Display(metaclass=Singleton):
+         Note: msg *must* be a unicode string to prevent UnicodeError tracebacks.
+         """
+ 
++        # If _final_q is set, we're in a forked worker - send via queue
++        if self._final_q is not None:
++            self._final_q.send_display(msg, color=color, stderr=stderr, screen_only=screen_only, log_only=log_only, newline=newline)
++            return
++
+         nocolor = msg
+ 
+         if not log_only:
+@@ -276,15 +295,16 @@ class Display(metaclass=Singleton):
+             else:
+                 fileobj = sys.stderr
+ 
+-            fileobj.write(msg2)
++            with self._lock:
++                fileobj.write(msg2)
+ 
+-            try:
+-                fileobj.flush()
+-            except IOError as e:
+-                # Ignore EPIPE in case fileobj has been prematurely closed, eg.
+-                # when piping to "head -n1"
+-                if e.errno != errno.EPIPE:
+-                    raise
++                try:
++                    fileobj.flush()
++                except IOError as e:
++                    # Ignore EPIPE in case fileobj has been prematurely closed, eg.
++                    # when piping to "head -n1"
++                    if e.errno != errno.EPIPE:
++                        raise
+ 
+         if logger and not screen_only:
+             # We first convert to a byte string so that we get rid of

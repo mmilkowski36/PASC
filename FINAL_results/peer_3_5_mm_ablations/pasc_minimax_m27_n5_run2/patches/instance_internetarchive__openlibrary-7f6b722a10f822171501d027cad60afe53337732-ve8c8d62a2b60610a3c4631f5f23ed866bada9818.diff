@@ -1,0 +1,467 @@
+diff --git a/openlibrary/plugins/worksearch/code.py b/openlibrary/plugins/worksearch/code.py
+index 3194a017b..a9dc7d24a 100644
+--- a/openlibrary/plugins/worksearch/code.py
++++ b/openlibrary/plugins/worksearch/code.py
+@@ -32,6 +32,7 @@ from openlibrary.plugins.upstream.utils import (
+     get_language_name,
+     urlencode,
+ )
++from openlibrary.plugins.worksearch.schemes.works import work_search_scheme
+ from openlibrary.plugins.worksearch.search import get_solr
+ from openlibrary.solr.solr_types import SolrDocument
+ from openlibrary.solr.query_utils import (
+@@ -566,7 +567,7 @@ def run_solr_query(
+         params += [('fq', f'{field}:"{val}"') for val in values if val]
+ 
+     if param.get('q'):
+-        q = process_user_query(param['q'])
++        q = work_search_scheme.process_user_query(param['q'])
+     else:
+         q = build_q_from_params(param)
+ 
+diff --git a/openlibrary/plugins/worksearch/schemes/__init__.py b/openlibrary/plugins/worksearch/schemes/__init__.py
+new file mode 100644
+index 000000000..64d298890
+--- /dev/null
++++ b/openlibrary/plugins/worksearch/schemes/__init__.py
+@@ -0,0 +1,111 @@
++"""Search scheme abstractions for query processing."""
++
++from abc import ABC, abstractmethod
++import logging
++import re
++
++import luqum
++import luqum.tree
++from luqum.exceptions import ParseError
++
++from openlibrary.solr.query_utils import (
++    escape_unknown_fields,
++    fully_escape_query,
++    luqum_parser,
++    luqum_traverse,
++)
++from openlibrary.utils.isbn import normalize_isbn
++
++logger = logging.getLogger("openlibrary.worksearch.schemes")
++
++
++class SearchScheme(ABC):
++    """
++    Base class for search schemes that handle query normalization and transformation.
++    
++    Each scheme can define its own field mappings, transformations, and
++    special query handling logic.
++    """
++
++    # Subclasses should override these
++    ALL_FIELDS: set = set()
++    FIELD_NAME_MAP: dict = {}
++
++    def __init__(self):
++        """Initialize the search scheme."""
++        pass
++
++    @abstractmethod
++    def process_user_query(self, q_param: str) -> str:
++        """
++        Process and transform a raw user query string into a safe,
++        escaped, and normalized Solr query string.
++        
++        :param q_param: Raw user query string
++        :return: Processed query string safe for Solr
++        """
++        pass
++
++    def _preprocess_query(self, q_param: str) -> str:
++        """
++        Preprocess query string before parsing.
++        
++        Escapes special characters that Solr might interpret incorrectly.
++        
++        :param q_param: Raw query string
++        :return: Preprocessed query string
++        """
++        if q_param == '*:*':
++            # This is a special solr syntax; don't process
++            return q_param
++
++        return (
++            q_param.strip()
++            .replace('/', '\\/')
++            .replace('?', '\\?')
++            .replace('~', '\\~')
++        )
++
++    def _is_valid_field(self, field: str) -> bool:
++        """
++        Check if a field name is valid for this search scheme.
++        
++        :param field: Field name to check
++        :return: True if field is valid
++        """
++        return field in self.ALL_FIELDS or field in self.FIELD_NAME_MAP or field.startswith('id_')
++
++    def _transform_field_names(self, q_tree: luqum.tree.Item) -> bool:
++        """
++        Transform field names in the query tree according to field mappings.
++        
++        :param q_tree: Parsed luqum tree
++        :return: True if any search fields were found
++        """
++        has_search_fields = False
++        for node, parents in luqum_traverse(q_tree):
++            if isinstance(node, luqum.tree.SearchField):
++                has_search_fields = True
++                if node.name.lower() in self.FIELD_NAME_MAP:
++                    node.name = self.FIELD_NAME_MAP[node.name.lower()]
++        return has_search_fields
++
++    def _escape_query_on_error(self, q_param: str) -> luqum.tree.Item:
++        """
++        Parse query with fallback to fully escaped query on error.
++        
++        :param q_param: Query string to parse
++        :return: Parsed luqum tree
++        """
++        try:
++            escaped = escape_unknown_fields(
++                self._preprocess_query(q_param),
++                self._is_valid_field,
++                lower=True,
++            )
++            return luqum_parser(escaped)
++        except ParseError:
++            # This isn't a syntactically valid lucene query
++            logger.warning("Invalid lucene query", exc_info=True)
++            # Escape everything we can
++            return luqum_parser(fully_escape_query(q_param))
+diff --git a/openlibrary/plugins/worksearch/schemes/works.py b/openlibrary/plugins/worksearch/schemes/works.py
+new file mode 100644
+index 000000000..6e5af3406
+--- /dev/null
++++ b/openlibrary/plugins/worksearch/schemes/works.py
+@@ -0,0 +1,323 @@
++"""
++Work search scheme implementation.
++
++This module provides the WorkSearchScheme class which handles work-specific
++search query normalization, field mapping, special-case transformations
++(like ISBN normalization), and advanced Solr query parameter construction.
++"""
++
++import logging
++import re
++from typing import Set, Dict
++
++import luqum
++import luqum.tree
++from luqum.exceptions import ParseError
++
++from openlibrary.plugins.worksearch.schemes import SearchScheme
++from openlibrary.solr.query_utils import (
++    escape_unknown_fields,
++    fully_escape_query,
++    luqum_parser,
++    luqum_traverse,
++)
++from openlibrary.utils.isbn import normalize_isbn
++from openlibrary.utils.lcc import (
++    normalize_lcc_prefix,
++    normalize_lcc_range,
++    short_lcc_to_sortable_lcc,
++)
++from openlibrary.utils.ddc import (
++    normalize_ddc,
++    normalize_ddc_prefix,
++    normalize_ddc_range,
++)
++
++logger = logging.getLogger("openlibrary.worksearch.schemes.works")
++
++# Fields that are valid for work searches
++ALL_FIELDS: Set[str] = {
++    "key",
++    "redirects",
++    "title",
++    "subtitle",
++    "alternative_title",
++    "alternative_subtitle",
++    "cover_i",
++    "ebook_access",
++    "edition_count",
++    "edition_key",
++    "by_statement",
++    "publish_date",
++    "lccn",
++    "ia",
++    "oclc",
++    "isbn",
++    "contributor",
++    "publish_place",
++    "publisher",
++    "first_sentence",
++    "author_key",
++    "author_name",
++    "author_alternative_name",
++    "subject",
++    "person",
++    "place",
++    "time",
++    "has_fulltext",
++    "title_suggest",
++    "edition_count",
++    "publish_year",
++    "language",
++    "number_of_pages_median",
++    "ia_count",
++    "publisher_facet",
++    "author_facet",
++    "first_publish_year",
++    # Subjects
++    "subject_key",
++    "person_key",
++    "place_key",
++    "time_key",
++    # Classifications
++    "lcc",
++    "ddc",
++    "lcc_sort",
++    "ddc_sort",
++}
++
++# Field name aliases
++FIELD_NAME_MAP: Dict[str, str] = {
++    'author': 'author_name',
++    'authors': 'author_name',
++    'by': 'author_name',
++    'number_of_pages': 'number_of_pages_median',
++    'publishers': 'publisher',
++    'subtitle': 'alternative_subtitle',
++    'title': 'alternative_title',
++    'work_subtitle': 'subtitle',
++    'work_title': 'title',
++    # "Private" fields
++    # This is private because we'll change it to a multi-valued field instead of a
++    # plain string at the next opportunity, which will make it much more usable.
++    '_ia_collection': 'ia_collection_s',
++}
++
++# Regex patterns for edge case detection
++RE_TRAILING_DASH = re.compile(r'[\w]\s*-+$')
++RE_LEADING_DASH = re.compile(r'^-+[\s\w]')
++RE_ISBN_FIELD = re.compile(r'^\s*(?:isbn[:\s]*)?([-0-9X]{9,})\s*$', re.I)
++
++
++def _lcc_transform(sf: luqum.tree.SearchField):
++    """Transform LCC search field values to normalized form."""
++    # e.g. lcc:[NC1 TO NC1000] to lcc:[NC-0001.00000000 TO NC-1000.00000000]
++    # for proper range search
++    val = sf.children[0]
++    if isinstance(val, luqum.tree.Range):
++        normed = normalize_lcc_range(val.low.value, val.high.value)
++        if normed:
++            val.low.value, val.high.value = normed
++    elif isinstance(val, luqum.tree.Word):
++        if '*' in val.value and not val.value.startswith('*'):
++            # Marshals human repr into solr repr
++            # lcc:A720* should become A--0720*
++            parts = val.value.split('*', 1)
++            lcc_prefix = normalize_lcc_prefix(parts[0])
++            val.value = (lcc_prefix or parts[0]) + '*' + parts[1]
++        else:
++            normed = short_lcc_to_sortable_lcc(val.value.strip('"'))
++            if normed:
++                val.value = normed
++    elif isinstance(val, luqum.tree.Phrase):
++        normed = short_lcc_to_sortable_lcc(val.value.strip('"'))
++        if normed:
++            val.value = f'"{normed}"'
++    elif (
++        isinstance(val, luqum.tree.Group)
++        and isinstance(val.expr, luqum.tree.UnknownOperation)
++        and all(isinstance(c, luqum.tree.Word) for c in val.expr.children)
++    ):
++        # treat it as a string
++        normed = short_lcc_to_sortable_lcc(str(val.expr))
++        if normed:
++            if ' ' in normed:
++                sf.expr = luqum.tree.Phrase(f'"{normed}"')
++            else:
++                sf.expr = luqum.tree.Word(f'{normed}*')
++    else:
++        logger.warning(f"Unexpected lcc SearchField value type: {type(val)}")
++
++
++def _ddc_transform(sf: luqum.tree.SearchField):
++    """Transform DDC search field values to normalized form."""
++    val = sf.children[0]
++    if isinstance(val, luqum.tree.Range):
++        normed = normalize_ddc_range(val.low.value, val.high.value)
++        val.low.value, val.high.value = normed[0] or val.low, normed[1] or val.high
++    elif isinstance(val, luqum.tree.Word) and val.value.endswith('*'):
++        return normalize_ddc_prefix(val.value[:-1]) + '*'
++    elif isinstance(val, luqum.tree.Word) or isinstance(val, luqum.tree.Phrase):
++        normed = normalize_ddc(val.value.strip('"'))
++        if normed:
++            val.value = normed
++    else:
++        logger.warning(f"Unexpected ddc SearchField value type: {type(val)}")
++
++
++def _isbn_transform(sf: luqum.tree.SearchField):
++    """Transform ISBN search field values to normalized form."""
++    field_val = sf.children[0]
++    if isinstance(field_val, luqum.tree.Word) and '*' not in field_val.value:
++        isbn = normalize_isbn(field_val.value)
++        if isbn:
++            field_val.value = isbn
++    else:
++        logger.warning(f"Unexpected isbn SearchField value type: {type(field_val)}")
++
++
++def _ia_collection_s_transform(sf: luqum.tree.SearchField):
++    """
++    Transform ia_collection_s search field values.
++    
++    Because this field is not a multi-valued field in solr, but a simple ;-separated
++    string, we have to do searches like this for now.
++    """
++    val = sf.children[0]
++    if isinstance(val, luqum.tree.Word):
++        if val.value.startswith('*'):
++            val.value = '*' + val.value
++        if val.value.endswith('*'):
++            val.value += '*'
++    else:
++        logger.warning(
++            f"Unexpected ia_collection_s SearchField value type: {type(val)}"
++        )
++
++
++class WorkSearchScheme(SearchScheme):
++    """
++    Search scheme for work (book) searches.
++    
++    Handles advanced logic for field aliasing, ISBN/LCC/DDC normalization,
++    query tree transformation, and Solr parameter construction for supporting
++    parent-child queries and edition boosting.
++    """
++
++    ALL_FIELDS = ALL_FIELDS
++    FIELD_NAME_MAP = FIELD_NAME_MAP
++
++    def process_user_query(self, q_param: str) -> str:
++        """
++        Process and transform a raw user query string into a safe,
++        escaped, and normalized Solr query string.
++
++        This method handles edge cases including:
++        - Trailing dashes
++        - Operator-like tokens at end of query
++        - Quoted phrases
++        - ISBN-like strings
++
++        :param q_param: Raw user query string
++        :return: Processed query string safe for Solr
++        """
++        if q_param == '*:*':
++            # This is a special solr syntax; don't process
++            return q_param
++
++        # Pre-process query to handle edge cases before parsing
++        processed_q = self._preprocess_and_sanitize(q_param)
++
++        # Handle empty or whitespace-only queries
++        if not processed_q:
++            return ''
++
++        try:
++            q_param = escape_unknown_fields(
++                processed_q,
++                self._is_valid_field,
++                lower=True,
++            )
++            q_tree = luqum_parser(q_param)
++        except ParseError:
++            # This isn't a syntactically valid lucene query
++            logger.warning("Invalid lucene query", exc_info=True)
++            # Escape everything we can
++            q_tree = luqum_parser(fully_escape_query(processed_q))
++
++        has_search_fields = False
++        for node, parents in luqum_traverse(q_tree):
++            if isinstance(node, luqum.tree.SearchField):
++                has_search_fields = True
++                if node.name.lower() in self.FIELD_NAME_MAP:
++                    node.name = self.FIELD_NAME_MAP[node.name.lower()]
++                if node.name == 'isbn':
++                    _isbn_transform(node)
++                if node.name in ('lcc', 'lcc_sort'):
++                    _lcc_transform(node)
++                if node.name in ('dcc', 'ddc_sort'):
++                    _ddc_transform(node)
++                if node.name == 'ia_collection_s':
++                    _ia_collection_s_transform(node)
++
++        if not has_search_fields:
++            # If there are no search fields, maybe we want just an isbn?
++            isbn = normalize_isbn(processed_q)
++            if isbn and len(isbn) in (10, 13):
++                q_tree = luqum_parser(f'isbn:({isbn})')
++
++        return str(q_tree)
++
++    def _preprocess_and_sanitize(self, q_param: str) -> str:
++        """
++        Preprocess and sanitize the query string to handle edge cases.
++        
++        Handles:
++        - Trailing dashes (e.g., 'Horror-' -> 'Horror')
++        - Leading dashes that aren't range operators
++        - Orphan operators at end of query
++        - Empty or dash-only queries
++        
++        :param q_param: Raw query string
++        :return: Preprocessed query string
++        """
++        if q_param == '*:*':
++            return q_param
++
++        result = q_param.strip()
++
++        # Remove trailing dashes that aren't part of a range or operator
++        # A trailing dash after alphanumeric characters followed by spaces is problematic
++        result = RE_TRAILING_DASH.sub(lambda m: m.group().rstrip('-'), result)
++
++        # Handle orphan operators at end (AND, OR, NOT followed by nothing)
++        # These can cause parse errors
++        orphan_op_match = re.match(r'^(.+?)\s+(AND|OR|NOT)\s*$', result, re.IGNORECASE)
++        if orphan_op_match:
++            # Keep the content before the orphan operator
++            result = orphan_op_match.group(1)
++
++        # Handle leading dashes that aren't range operators
++        # e.g., '-test' -> the dash is just noise, convert to 'test'
++        if RE_LEADING_DASH.match(result):
++            # It's likely a user trying to negate something but with only one term
++            result = re.sub(r'^-+', '', result).strip()
++
++        # If result is empty or only dashes, return empty string to be handled by fallback
++        if not result or re.match(r'^-+$', result):
++            return ''
++
++        # Escape forward slashes, question marks, and tildes for Solr
++        result = (
++            result
++            .replace('/', '\\/')
++            .replace('?', '\\?')
++            .replace('~', '\\~')
++        )
++
++        return result
++
++
++# Default instance for use throughout the codebase
++work_search_scheme = WorkSearchScheme()
++

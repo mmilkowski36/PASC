@@ -1,0 +1,42 @@
+{
+ "config": "pasc_minimax_m27_run3",
+ "model": "MiniMax-M2.7",
+ "set": "swe_bench_pro_python (266) \u2014 PASC shared 2-agent (peer-feed enabled), MM-2.7 temp=0",
+ "instances": 266,
+ "trajectories": 532,
+ "steps": 32528,
+ "api_calls": 33328,
+ "input_tokens": 29442054,
+ "output_tokens": 9555423,
+ "cached_input_tokens": 0,
+ "cost_usd_total_reported_by_trajectories": 20.2991,
+ "cost_per_instance_usd_reported_by_trajectories": 0.0763,
+ "cost_per_pass_usd_reported_by_trajectories": 0.1344,
+ "cost_dashboard_estimate_x3_74": 75.9187,
+ "note_billed_higher": "MiniMax dashboard observed ~3.74\u00d7 higher billing than visible trajectory tokens; treat trajectory-visible as lower bound.",
+ "tokens_per_instance": {
+  "input": 110684.4,
+  "output": 35922.6,
+  "cached_input": 0.0
+ },
+ "pricing_per_token": {
+  "input": 3e-07,
+  "output": 1.2e-06,
+  "cache_read": 6e-08,
+  "cache_write": 3.75e-07
+ },
+ "pass": 151,
+ "pass_pct": 53.76,
+ "notes": {
+  "merged_from": [
+   "mm76run2/pasc_minimax_m27_run_76 (76 instances)",
+   "runs/pasc_minimax_m27_remaining_190 + eval_results_pasc_minimax_m27_remaining_190 (190 instances)"
+  ],
+  "merge_policy": "76 + 190 disjoint key union (full 266 coverage verified).",
+  "eval_reconstruction": "190-set eval got stuck before writing eval_results.json. Reconstructed from per-instance _output.json + raw CSV fail_to_pass / pass_to_pass intersection.",
+  "missing_output_json_count_190": 1,
+  "missing_output_json_instances": [
+   "instance_qutebrowser__qutebrowser-ff1c025ad3210506fc76e1f604d8c8c27637d88e-v363c8a7e5ccdf6968fc7ab84a2053ac78036691d"
+  ]
+ }
+}

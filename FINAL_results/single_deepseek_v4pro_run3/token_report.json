@@ -1,0 +1,46 @@
+{
+ "config": "single_deepseek_v4pro_run3",
+ "model": "DeepSeek-V4-Pro",
+ "set": "swe_bench_pro_python (266) \u2014 mini-swe-agent single-agent, DS-V4-Pro temp=0",
+ "instances": 266,
+ "trajectories": 266,
+ "steps": 12189,
+ "api_calls": 12189,
+ "input_tokens": 375672231,
+ "output_tokens": 4436772,
+ "cached_input_tokens": 367745664,
+ "cost_usd_total": 8.6411,
+ "cost_per_instance_usd": 0.0325,
+ "tokens_per_instance": {
+  "input": 1412301.6,
+  "output": 16679.6,
+  "cached_input": 1382502.5
+ },
+ "pricing_per_token": {
+  "input_miss": 4.35e-07,
+  "input_hit": 3.625e-09,
+  "output": 8.7e-07,
+  "note": "DeepSeek-V4-Pro current price (the former 75% promotional rate, made permanent by the provider)."
+ },
+ "pass": 155,
+ "cost_per_pass_usd": 0.0557,
+ "notes": {
+  "merged_from": [
+   "<REPO>/runs/single_ds_v4_pro_python_199_run3",
+   "<REPO>/runs/single_ds_v4_pro_python_67_run3"
+  ],
+  "merge_policy": "199 + 67 disjoint key union (full 266).",
+  "eval_source": "eval_results combined"
+ },
+ "cost_at_former_list_price": {
+  "cost_usd_total": 34.5645,
+  "cost_per_instance_usd": 0.1299,
+  "cost_per_pass_usd": 0.223
+ },
+ "pricing_former_list_per_token": {
+  "input_miss": 1.74e-06,
+  "input_hit": 1.45e-08,
+  "output": 3.48e-06,
+  "note": "DeepSeek-V4-Pro pre-promotion list price; retained for reference only."
+ }
+}

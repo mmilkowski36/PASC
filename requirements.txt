@@ -1,0 +1,5 @@
+# Additional Python dependencies beyond what mini-swe-agent installs.
+# Used by FINAL_analysis_scripts/advanced_stats.py (logistic GLM, TOST,
+# Cochran-Armitage, Mantel-Haenszel, McNemar power).
+scipy
+statsmodels

@@ -1,0 +1,931 @@
+diff --git a/openlibrary/coverstore/README.md b/openlibrary/coverstore/README.md
+index c9ccbfc28..045173eb7 100644
+--- a/openlibrary/coverstore/README.md
++++ b/openlibrary/coverstore/README.md
+@@ -8,11 +8,32 @@ As a result, it is recommended to adjust the cover query for unarchived items wi
+ covers = _db.select('cover', where='archived=$f and id>6708293', order='id', vars={'f': False}, limit=1000)
+ ```
+ 
++# Where Covers are Archived
++
++Covers are archived to **Archive.org** in zip format. The archival structure is:
++
++- **Archive.org Items**: `{size}_covers_{item_id}` (e.g., `covers_0008`, `s_covers_0008`)
++- **Item Organization**: Covers are organized by millions (4 digits) and batches (2 digits)
++  - 4 digits for items: `covers_XXXX` (e.g., `covers_0008` for covers 8M-8.999999)
++  - 2 digits for batches: `covers_XXXX_YY.zip` (e.g., `covers_0008_00.zip` for covers 8000000-8099999)
++- **Size Variants**:
++  - Empty prefix for original/full size
++  - `s_` prefix for small (S) size
++  - `m_` prefix for medium (M) size
++  - `l_` prefix for large (L) size
++
++Example Archive.org URLs:
++- Full size: `https://archive.org/download/covers_0008/covers_0008_00.zip/0000001234.jpg`
++- Small: `https://archive.org/download/s_covers_0008/s_covers_0008_00.zip/0000001234-S.jpg`
++
+ # How to run Covers Archival
+ 
+-First, `ssh -A ol-covers0` and run `docker exec -it openlibrary_covers_1 bash`. Next, launch a python terminal and run:
++## Using the Batch Processing System
+ 
+-```
++The coverstore now supports zip-based batch processing with the following workflow:
++
++1. **Start archival process**:
++```python
+ from openlibrary.coverstore import config
+ from openlibrary.coverstore.server import load_config
+ from openlibrary.coverstore import archive
+@@ -20,13 +41,36 @@ load_config("/olsystem/etc/coverstore.yml")
+ archive.archive(test=False)
+ ```
+ 
+-# How it works
++2. **Audit batch uploads**:
++```python
++from openlibrary.coverstore.archive import audit, Batch, Uploader
++
++# Check which batches are present/missing for covers_0008
++audit('0008', batch_ids=(0, 100))
++
++# Check for a specific batch
++Batch.is_zip_complete('0008', '00', size='')
++```
++
++3. **Process pending batches**:
++```python
++from openlibrary.coverstore.archive import Batch
++
++# Check pending, upload and finalize
++Batch.process_pending(upload=True, finalize=True, test=False)
++```
++
++## Legacy tar-based archival (deprecated)
++
++For historical reference, the legacy tar-based archival process is documented below.
++
++# How it works (Legacy)
+ 
+ As of 2022-11, the way coverstore works is that new covers that are uploaded to Open Library go into `/1/var/lib/openlibrary/coverstore/localdisk/` within a directory named `/YYYY/MM/DD/`. A record for each cover (and its size variants) is recorded within the `cover` table of the `coverstore` psql db located on `ol-db1`.
+ 
+-At some (presumably advantageous if) regular interval, as the `localdisk` fills, the files can undergo archival, a process whereby covers are compressed and bundled into tar archives which are moved into the `/1/var/lib/openlibrary/coverstore/items/` directory within folders called "staging items" (e.g. `covers_0007`). The database reference to these covers' filename paths are updated accordingly by the `archive.py` script.
++At some (presumably advantageous if) regular interval, as the `localdisk` fills, the files can undergo archival, a process whereby covers are compressed and bundled into tar/zip archives which are moved into the `/1/var/lib/openlibrary/coverstore/items/` directory within folders called "staging items" (e.g. `covers_0007`). The database reference to these covers' filename paths are updated accordingly by the `archive.py` script.
+ 
+-Mek speculates that when coverstore attempts to look up a cover, its entry is looked up in the DB and if the filename is a tar, coverstore first looks on disk for a "staging item" folder within the staging directory `/1/var/lib/openlibrary/coverstore/items/` and if no such "staging item" exists, the staging item is assumed to have been uploaded as an archive.org item having the same name (and thus redirects/resolves its request via archive.org).  
++Mek speculates that when coverstore attempts to look up a cover, its entry is looked up in the DB and if the filename is a tar/zip, coverstore first looks on disk for a "staging item" folder within the staging directory `/1/var/lib/openlibrary/coverstore/items/` and if no such "staging item" exists, the staging item is assumed to have been uploaded as an archive.org item having the same name (and thus redirects/resolves its request via archive.org).  
+ 
+ # State of Cover Archival
+ 
+@@ -50,7 +94,7 @@ The item name itself (e.g. `coverd_0007`) is a combination of the prefix `covers
+ 
+ ## Archival Process
+ 
+-**Recipe for moving one batch of 10k covers at a time into tars on archive.org.**
++**Recipe for moving one batch of 10k covers at a time into zips on archive.org.**
+ 
+ 1. On ol-covers0 docker container, run archive.py on ~10k items to create a new partial of unarchived covers, starting at stable ID 8M (e.g. `covers_0008_00`)
+     ```
+@@ -60,16 +104,68 @@ The item name itself (e.g. `coverd_0007`) is a combination of the prefix `covers
+     load_config("/olsystem/etc/coverstore.yml")
+     archive.archive(test=False)
+     ```
+-2. `ia upload` each partial to the 4 respective items:
+-    * `covers_0008` -> `covers_0008_00.index` and `covers_0008_00.tar`
+-    * `s_covers_0008` -> `s_covers_0008_00.index` and `s_covers_0008_00.tar`
+-    * `m_covers_0008` -> `m_covers_0008_00.index` and `m_covers_0008_00.tar`
+-    * `l_covers_0008` -> `l_covers_0008_00.index` and `l_covers_0008_00.tar`
++2. Upload each partial to the 4 respective items using the batch processing system:
++    ```
++    from openlibrary.coverstore.archive import Batch, Uploader
++    
++    # Upload a batch to archive.org
++    Batch.process_pending(upload=True, finalize=True, test=False)
++    ```
++   Or using the ia CLI:
++    * `ia upload covers_0008 covers_0008_00.zip`
++    * `ia upload s_covers_0008 s_covers_0008_00.zip`
++    * `ia upload m_covers_0008 m_covers_0008_00.zip`
++    * `ia upload l_covers_0008 l_covers_0008_00.zip`
+ 3. Update the upper bound value in code.py ~L290 by +10k (on `ol-covers0` container 1 & 2 + restart)
+-  * `if (8100000 > int(value) >= 8000000):` (or whatever is the upper bound)  ...
++  * The system now automatically handles covers with IDs >= 8M by redirecting to Archive.org
+ 4. Restart the containers + test to make sure the service is resolving to archive.org for all sizes
+ 5. Remove only the completed partial (e.g. 00 from each folder on /1/var/lib/openlibrary/coverstore/items/
+-  * `rm /1/var/lib/openlibrary/coverstore/items/cover_0008/covers_0008_00.*`
+-  * `rm /1/var/lib/openlibrary/coverstore/items/s_cover_0008/s_covers_0008_00.*`
+-  * `rm /1/var/lib/openlibrary/coverstore/items/m_cover_0008/m_covers_0008_00.*`
+-  * `rm /1/var/lib/openlibrary/coverstore/items/l_cover_0008/l_covers_0008_00.*`
++  * `rm /1/var/lib/openlibrary/coverstore/items/cover_0008/covers_0008_00.zip`
++  * `rm /1/var/lib/openlibrary/coverstore/items/s_cover_0008/s_covers_0008_00.zip`
++  * `rm /1/var/lib/openlibrary/coverstore/items/m_cover_0008/m_covers_0008_00.zip`
++  * `rm /1/var/lib/openlibrary/coverstore/items/l_cover_0008/l_covers_0008_00.zip`
++
++## Batch Processing Utilities
++
++The `archive` module provides several utility classes for managing batch archival:
++
++- **Batch**: Manages batch-zip naming, discovery, completeness checks, and finalization
++- **Uploader**: Interacts with Archive.org items for cover archives
++- **ZipManager**: Manages writing and inspecting zip files for cover batches
++- **CoverDB**: Encapsulates database operations for cover records
++- **Cover**: Represents a cover and provides archive-related helpers
++
++Example usage:
++```python
++from openlibrary.coverstore.archive import (
++    Batch, CoverDB, Cover, ZipManager, Uploader,
++    batch_end, id_to_item_and_batch_id
++)
++
++# Convert cover ID to item/batch identifiers
++item_id, batch_id = id_to_item_and_batch_id(8000000)
++# Returns ('0008', '00')
++
++# Calculate batch end
++end_id = batch_end(8000000)
++# Returns 8010000
++
++# Get relative path for a batch
++relpath = Batch.get_relpath('0008', '00', '.zip', 's')
++# Returns 'items/s_covers_0008/s_covers_0008_00.zip'
++
++# Check pending zips on disk
++pending = Batch.get_pending(size='s')
++
++# Check if a zip is complete
++is_complete = Batch.is_zip_complete('0008', '00', size='')
++
++# Get cover URL from Archive.org
++url = Cover.get_cover_url(8000000, size='S')
++# Returns 'https://archive.org/download/covers_0008/covers_0008_00.zip/0000008000-S.jpg'
++
++# Work with the database
++coverdb = CoverDB()
++unarchived = coverdb.get_batch_unarchived(start_id=8000000)
++archived = coverdb.get_batch_archived(start_id=8000000)
++```
+diff --git a/openlibrary/coverstore/archive.py b/openlibrary/coverstore/archive.py
+index 1cc22dd41..e6f101db0 100644
+--- a/openlibrary/coverstore/archive.py
++++ b/openlibrary/coverstore/archive.py
+@@ -1,16 +1,59 @@
+-"""Utility to move files from local disk to tar files and update the paths in the db.
++"""Utility to move files from local disk to tar/zip files and update the paths in the db.
+ """
+ import tarfile
+ import web
+ import os
+ import sys
+ import time
+-from subprocess import run
++import zipfile
++import re
++from subprocess import run, PIPE
++from datetime import datetime
+ 
+ from openlibrary.coverstore import config, db
+ from openlibrary.coverstore.coverlib import find_image_path
+ 
+ 
++# BATCH_SIZES for batch processing - corresponds to s, m, l and empty for full size
++BATCH_SIZES = ('', 's', 'm', 'l')
++
++
++
++def id_to_item_and_batch_id(cover_id):
++    """Convert a numeric cover ID into item ID and batch ID.
++    
++    The millions place determines the item_id (4-digit zero-padded),
++    and the ten-thousands place determines the batch_id (2-digit zero-padded).
++    
++    Args:
++        cover_id: Numeric cover ID
++        
++    Returns:
++        Tuple of (item_id, batch_id) as zero-padded strings
++        
++    >>> id_to_item_and_batch_id(1)
++    ('0000', '00')
++    >>> id_to_item_and_batch_id(8000000)
++    ('0008', '00')
++    >>> id_to_item_and_batch_id(8000100)
++    ('0008', '00')
++    """
++    try:
++        cover_id = int(cover_id)
++    except (TypeError, ValueError):
++        return None, None
++    
++    if cover_id < 0:
++        return None, None
++    
++    # Calculate item_id from millions place (cover_id // 1,000,000)
++    item_id = "%04d" % (cover_id // 1000000)
++    # Calculate batch_id from ten-thousands place (next 2 digits after millions)
++    batch_id = "%02d" % ((cover_id % 1000000) // 10000)
++    
++    return item_id, batch_id
++
++
+ # logfile = open('log.txt', 'a')
+ 
+ 
+@@ -21,6 +64,71 @@ def log(*args):
+     # logfile.flush()
+ 
+ 
++class ZipManager:
++    """Manages writing and inspecting zip files for cover batches."""
++    
++    def __init__(self):
++        self.zip_handles = {}
++    
++    def count_files_in_zip(self, filepath):
++        """Count the number of files in a zip archive."""
++        try:
++            with zipfile.ZipFile(filepath, 'r') as zf:
++                return len([n for n in zf.namelist() if not n.endswith('/')])
++        except (OSError, zipfile.BadZipFile):
++            return 0
++    
++    def get_zipfile(self, name):
++        """Get or create a zip file handle for the given name."""
++        if name not in self.zip_handles:
++            self.zip_handles[name] = zipfile.ZipFile(name, 'a', zipfile.ZIP_DEFLATED)
++        return self.zip_handles[name]
++    
++    def open_zipfile(self, name):
++        """Open a zip file for reading."""
++        return zipfile.ZipFile(name, 'r')
++    
++    def add_file(self, name, filepath, **args):
++        """Add an entry to the correct batch zip and return the zip filename."""
++        zf = self.get_zipfile(name)
++        # Get modification time from args or use current time
++        mtime = args.get('mtime', time.time())
++        # Read the file and write to zip
++        with open(filepath, 'rb') as f:
++            data = f.read()
++        zipinfo = zipfile.ZipInfo(filename=name, date_time=time.localtime(mtime)[:6])
++        zipinfo.compress_type = zipfile.ZIP_DEFLATED
++        zipinfo.file_size = len(data)
++        zf.writestr(zipinfo, data)
++        return name
++    
++    def close(self):
++        """Close any open zip handles."""
++        for name, zf in self.zip_handles.items():
++            if zf.fp is not None:
++                zf.close()
++        self.zip_handles = {}
++    
++    @classmethod
++    def contains(cls, zip_file_path, filename):
++        """Check if a filename exists within a zip file."""
++        try:
++            with zipfile.ZipFile(zip_file_path, 'r') as zf:
++                return filename in zf.namelist()
++        except (OSError, zipfile.BadZipFile):
++            return False
++    
++    @classmethod
++    def get_last_file_in_zip(cls, zip_file_path):
++        """Get the last file in a zip archive."""
++        try:
++            with zipfile.ZipFile(zip_file_path, 'r') as zf:
++                names = [n for n in zf.namelist() if not n.endswith('/')]
++                return names[-1] if names else None
++        except (OSError, zipfile.BadZipFile):
++            return None
++
++
+ class TarManager:
+     def __init__(self):
+         self.tarfiles = {}
+@@ -88,6 +196,514 @@ class TarManager:
+                 _indexfile.close()
+ 
+ 
++class Uploader:
++    """Helpers to interact with Archive.org items for cover archives."""
++    
++    @classmethod
++    def upload(cls, itemname, filepaths):
++        """Upload one or more file paths to the target item and return the result."""
++        command = ['ia', 'upload', itemname] + list(filepaths)
++        result = run(command, shell=False, text=True, capture_output=True, check=False)
++        return result
++    
++    @classmethod
++    def is_uploaded(cls, item: str, filename: str, verbose: bool = False) -> bool:
++        """Return whether a specific filename exists within the given item."""
++        command = f'ia list {item} | grep "{filename}" | wc -l'
++        result = run(command, shell=True, text=True, capture_output=True, check=True)
++        output = result.stdout.strip()
++        count = int(output) if output.isdigit() else 0
++        if verbose:
++            print(f"Checking {item}/{filename}: {count} match(es)")
++        return count >= 1
++
++
++class Batch:
++    """Manages batch-zip naming, discovery, completeness checks, and finalization."""
++    
++    @classmethod
++    def get_relpath(cls, item_id, batch_id, ext="", size=""):
++        """Build the relative batch zip path.
++        
++        Args:
++            item_id: Zero-padded 4-digit item ID (e.g., '0008')
++            batch_id: 2-digit batch ID (e.g., '00', '01')
++            ext: File extension (e.g., '.zip', '.tar')
++            size: Size variant (e.g., 's', 'm', 'l', or '' for full)
++        
++        Returns:
++            Relative path like 'covers_0008_00.zip' or 's_covers_0008_00.zip'
++        """
++        prefix = f"{size.lower()}_" if size else ""
++        filename = f"{prefix}covers_{item_id}_{batch_id}{ext}"
++        return filename
++    
++    @classmethod
++    def get_abspath(cls, item_id, batch_id, ext="", size=""):
++        """Resolve the relative path under the data root.
++        
++        Args:
++            item_id: Zero-padded 4-digit item ID
++            batch_id: 2-digit batch ID
++            ext: File extension
++            size: Size variant
++        
++        Returns:
++            Absolute path to the batch zip file
++        """
++        relpath = cls.get_relpath(item_id, batch_id, ext, size)
++        prefix = f"{size.lower()}_" if size else ""
++        item_name = f"{prefix}covers_{item_id}"
++        return os.path.join(config.data_root, "items", item_name, relpath)
++    
++    @classmethod
++    def zip_path_to_item_and_batch_id(cls, zpath):
++        """Parse (item_id, batch_id) from a zip path.
++        
++        Args:
++            zpath: Path or filename like 'covers_0008_00.zip' or 's_covers_0008_01.tar'
++        
++        Returns:
++            Tuple of (item_id, batch_id) as strings, or (None, None) if not parseable
++        """
++        # Pattern to match covers_XXXX_YY.ext
++        pattern = r'(?:([sml])_)?covers_(\d{4})_(\d{2})(?:\.zip|\.tar|\.index)?$'
++        basename = os.path.basename(zpath)
++        match = re.match(pattern, basename)
++        if match:
++            size = match.group(1) or ""
++            item_id = match.group(2)
++            batch_id = match.group(3)
++            return item_id, batch_id
++        return None, None
++    
++    @classmethod
++    def process_pending(cls, upload=False, finalize=False, test=True):
++        """Check, upload and finalize batches.
++        
++        Args:
++            upload: If True, upload pending batches to Archive.org
++            finalize: If True, finalize completed batches
++            test: If True, don't make actual changes
++        
++        Returns:
++            List of pending batch information
++        """
++        pending = cls.get_pending()
++        results = []
++        
++        for item_id, batch_id, size, filepath in pending:
++            # Check if zip is complete
++            is_complete = cls.is_zip_complete(item_id, batch_id, size)
++            
++            if is_complete:
++                if upload:
++                    # Upload to Archive.org
++                    item_name = f"{size.lower()}_covers_{item_id}" if size else f"covers_{item_id}"
++                    result = Uploader.upload(item_name, [filepath])
++                    results.append({
++                        'item_id': item_id,
++                        'batch_id': batch_id,
++                        'size': size,
++                        'filepath': filepath,
++                        'uploaded': result.returncode == 0,
++                        'result': result
++                    })
++                
++                if finalize and not test:
++                    cls.finalize(int(item_id) * 10000 + int(batch_id) * 1000, test=test)
++            else:
++                results.append({
++                    'item_id': item_id,
++                    'batch_id': batch_id,
++                    'size': size,
++                    'filepath': filepath,
++                    'complete': False
++                })
++        
++        return results
++    
++    @classmethod
++    def get_pending(cls):
++        """List on-disk pending zips.
++        
++        Returns:
++            List of tuples (item_id, batch_id, size, filepath)
++        """
++        pending = []
++        if not config.data_root:
++            return pending
++        
++        items_dir = os.path.join(config.data_root, "items")
++        if not os.path.exists(items_dir):
++            return pending
++        
++        for item_dir in os.listdir(items_dir):
++            item_path = os.path.join(items_dir, item_dir)
++            if not os.path.isdir(item_path):
++                continue
++            
++            # Check if this is a staging item directory
++            match = re.match(r'(?:([sml])_)?covers_(\d{4})', item_dir)
++            if not match:
++                continue
++            
++            size = match.group(1) or ""
++            item_id = match.group(2)
++            
++            for filename in os.listdir(item_path):
++                # Look for zip files
++                if filename.endswith('.zip') and not filename.endswith('.index.zip'):
++                    filepath = os.path.join(item_path, filename)
++                    batch_match = re.match(rf'(?:([sml])_)?covers_{item_id}_(\d{{2}})\.zip$', filename)
++                    if batch_match:
++                        batch_id = batch_match.group(2)
++                        pending.append((item_id, batch_id, size, filepath))
++        
++        return sorted(pending, key=lambda x: (x[0], x[1], x[2]))
++    
++    @classmethod
++    def is_zip_complete(cls, item_id, batch_id, size="", verbose=False):
++        """Validate zip contents against the database.
++        
++        Args:
++            item_id: Zero-padded 4-digit item ID
++            batch_id: 2-digit batch ID
++            size: Size variant
++            verbose: If True, print detailed information
++        
++        Returns:
++            True if zip is complete and valid
++        """
++        ext = ".zip"
++        filepath = cls.get_abspath(item_id, batch_id, ext, size)
++        
++        if not os.path.exists(filepath):
++            if verbose:
++                print(f"Zip file does not exist: {filepath}")
++            return False
++        
++        # Calculate expected count (10,000 covers per batch)
++        expected_count = 10000
++        start_id = int(item_id) * 1000000 + int(batch_id) * 10000
++        
++        try:
++            file_count = ZipManager().count_files_in_zip(filepath)
++            if verbose:
++                print(f"Zip contains {file_count} files, expected ~{expected_count}")
++            return file_count >= expected_count
++        except Exception as e:
++            if verbose:
++                print(f"Error checking zip: {e}")
++            return False
++    
++    @classmethod
++    def finalize(cls, start_id, test=True):
++        """Update database filenames to zip paths, set uploaded, and delete local files.
++        
++        Args:
++            start_id: Starting cover ID for the batch
++            test: If True, don't make actual changes
++        
++        Returns:
++            Number of rows updated
++        """
++        _db = db.getdb()
++        batch_id = start_id // 10000 % 100
++        item_id = "%04d" % (start_id // 1000000)
++        
++        # Get covers in this batch
++        end_id = start_id + 10000
++        covers = _db.select(
++            'cover',
++            where='id >= $start_id AND id < $end_id',
++            vars=locals()
++        )
++        
++        count = 0
++        for cover in covers:
++            # Build zip path for each size
++            filenames = {
++                'filename': Batch.get_relpath(item_id, "%02d" % batch_id, '.zip', ''),
++                'filename_s': Batch.get_relpath(item_id, "%02d" % batch_id, '.zip', 's'),
++                'filename_m': Batch.get_relpath(item_id, "%02d" % batch_id, '.zip', 'm'),
++                'filename_l': Batch.get_relpath(item_id, "%02d" % batch_id, '.zip', 'l'),
++            }
++            
++            if not test:
++                _db.update(
++                    'cover',
++                    where='id=$cover.id',
++                    archived=True,
++                    uploaded=True,
++                    filename=filenames['filename'],
++                    filename_s=filenames['filename_s'],
++                    filename_m=filenames['filename_m'],
++                    filename_l=filenames['filename_l'],
++                    vars=locals()
++                )
++            
++            count += 1
++        
++        return count
++
++
++class CoverDB:
++    """Encapsulates database operations for cover records."""
++    
++    def __init__(self):
++        self._db = db.getdb()
++    
++    def get_covers(self, limit=None, start_id=None, **kwargs):
++        """Get covers filtered by provided kwargs.
++        
++        Args:
++            limit: Maximum number of covers to return
++            start_id: Starting cover ID
++            **kwargs: Additional filters (e.g., archived=False, deleted=False)
++        
++        Returns:
++            List of web.Storage rows
++        """
++        where_clauses = []
++        vars_dict = {}
++        
++        for key, value in kwargs.items():
++            where_clauses.append(f"{key}=${key}")
++            vars_dict[key] = value
++        
++        if start_id is not None:
++            where_clauses.append("id>=$start_id")
++            vars_dict['start_id'] = start_id
++        
++        where = " AND ".join(where_clauses) if where_clauses else None
++        
++        return self._db.select(
++            'cover',
++            where=web.reparam(where, vars_dict) if where else None,
++            vars=vars_dict,
++            order='id',
++            limit=limit
++        )
++    
++    def get_unarchived_covers(self, limit, **kwargs):
++        """Get covers that have not been archived.
++        
++        Args:
++            limit: Maximum number of covers to return
++            **kwargs: Additional filters
++        
++        Returns:
++            List of web.Storage rows
++        """
++        filters = {'archived': False, 'deleted': False}
++        filters.update(kwargs)
++        return self.get_covers(limit=limit, **filters)
++    
++    def get_batch_unarchived(self, start_id=None):
++        """Get unarchived covers for a specific batch.
++        
++        Args:
++            start_id: Starting cover ID for the batch
++        
++        Returns:
++            List of web.Storage rows
++        """
++        if start_id is None:
++            start_id = 0
++        return self.get_unarchived_covers(limit=10000, start_id=start_id)
++    
++    def get_batch_archived(self, start_id=None):
++        """Get archived covers for a specific batch.
++        
++        Args:
++            start_id: Starting cover ID for the batch
++        
++        Returns:
++            List of web.Storage rows
++        """
++        if start_id is None:
++            start_id = 0
++        return self.get_covers(limit=10000, start_id=start_id, archived=True, deleted=False)
++    
++    def get_batch_failures(self, start_id=None):
++        """Get covers that failed archival for a specific batch.
++        
++        Args:
++            start_id: Starting cover ID for the batch
++        
++        Returns:
++            List of web.Storage rows
++        """
++        if start_id is None:
++            start_id = 0
++        # Look for covers that are archived but not uploaded
++        return self.get_covers(limit=10000, start_id=start_id, archived=True, uploaded=False, deleted=False)
++    
++    def update(self, cid, **kwargs):
++        """Update a single cover by id.
++        
++        Args:
++            cid: Cover ID
++            **kwargs: Fields to update
++        
++        Returns:
++            Number of rows updated
++        """
++        return self._db.update('cover', where='id=$cid', vars=locals(), **kwargs)
++    
++    def update_completed_batch(self, start_id):
++        """Mark a batch as uploaded and rewrite filenames to Batch.get_relpath().
++        
++        Args:
++            start_id: Starting cover ID for the batch
++        
++        Returns:
++            Number of rows updated
++        """
++        batch_id = start_id // 10000 % 100
++        item_id = "%04d" % (start_id // 1000000)
++        
++        covers = self.get_batch_unarchived(start_id)
++        count = 0
++        
++        for cover in covers:
++            filenames = {
++                'filename': Batch.get_relpath(item_id, "%02d" % batch_id, '.zip', ''),
++                'filename_s': Batch.get_relpath(item_id, "%02d" % batch_id, '.zip', 's'),
++                'filename_m': Batch.get_relpath(item_id, "%02d" % batch_id, '.zip', 'm'),
++                'filename_l': Batch.get_relpath(item_id, "%02d" % batch_id, '.zip', 'l'),
++            }
++            self.update(cover.id, archived=True, uploaded=True, **filenames)
++            count += 1
++        
++        return count
++
++
++class Cover(web.Storage):
++    """Represents a cover and provides archive-related helpers."""
++    
++    @classmethod
++    def get_cover_url(cls, cover_id, size="", ext="zip", protocol="https"):
++        """Return the public Archive.org URL to the image inside its batch zip.
++        
++        Args:
++            cover_id: Cover ID
++            size: Size variant ('s', 'm', 'l', or '' for full)
++            ext: File extension (default 'zip')
++            protocol: URL protocol (default 'https')
++        
++        Returns:
++            Archive.org URL to the cover image
++        """
++        item_id, batch_id = cls.id_to_item_and_batch_id(cover_id)
++        if item_id is None:
++            return None
++        
++        filename = cls._get_filename_for_id(cover_id, size)
++        prefix = f"{size.lower()}_" if size else ""
++        item_name = f"{prefix}covers_{item_id}"
++        zip_filename = Batch.get_relpath(item_id, batch_id, f".{ext}", size)
++        return f"{protocol}://archive.org/download/{item_name}/{zip_filename}/{filename}"
++    
++    @classmethod
++    def _get_filename_for_id(cls, cover_id, size=""):
++        """Get the filename for a cover ID and size."""
++        filename = "%010d" % cover_id
++        if size:
++            filename = f"{filename}-{size.upper()}"
++        return f"{filename}.jpg"
++    
++    def timestamp(self):
++        """Return the UNIX timestamp of creation."""
++        if self.created:
++            if isinstance(self.created, str):
++                from infogami.infobase import utils
++                self.created = utils.parse_datetime(self.created)
++            if isinstance(self.created, datetime):
++                return int(time.mktime(self.created.timetuple()))
++        return int(time.time())
++    
++    def has_valid_files(self):
++        """Check if all local files for this cover exist."""
++        filenames = [self.filename, self.filename_s, self.filename_m, self.filename_l]
++        for filename in filenames:
++            if filename:
++                path = find_image_path(filename)
++                if not os.path.exists(path):
++                    return False
++        return True
++    
++    def get_files(self):
++        """Resolve local file paths for this cover.
++        
++        Returns:
++            List of tuples (size, path) for existing files
++        """
++        files = []
++        mappings = [
++            ('', self.filename),
++            ('s', self.filename_s),
++            ('m', self.filename_m),
++            ('l', self.filename_l),
++        ]
++        for size, filename in mappings:
++            if filename:
++                path = find_image_path(filename)
++                if os.path.exists(path):
++                    files.append((size, path))
++        return files
++    
++    def delete_files(self):
++        """Remove local files for this cover."""
++        filenames = [self.filename, self.filename_s, self.filename_m, self.filename_l]
++        for filename in filenames:
++            if filename:
++                path = find_image_path(filename)
++                if os.path.exists(path):
++                    os.remove(path)
++    
++    @classmethod
++    def id_to_item_and_batch_id(cls, cover_id):
++        """Map a numeric id to a zero-padded 4-digit item_id and 2-digit batch_id.
++        
++        The millions place determines the item_id, and the ten-thousands place
++        determines the batch_id.
++        
++        Args:
++            cover_id: Numeric cover ID
++        
++        Returns:
++            Tuple of (item_id, batch_id) as strings, or (None, None) for invalid IDs
++        """
++        try:
++            cover_id = int(cover_id)
++        except (TypeError, ValueError):
++            return None, None
++        
++        if cover_id < 0:
++            return None, None
++        
++        # Calculate item_id from millions place (cover_id // 1,000,000)
++        item_id = "%04d" % (cover_id // 1000000)
++        # Calculate batch_id from ten-thousands place (next 2 digits after millions)
++        batch_id = "%02d" % ((cover_id % 1000000) // 10000)
++        
++        return item_id, batch_id
++
++
++def batch_end_id(start_id):
++    """Calculate the end of a 10,000-cover batch range given a starting cover ID.
++    
++    Args:
++        start_id: Starting cover ID
++    
++    Returns:
++        Cover ID after the 10,000 covers
++    """
++    return start_id + 10000
++
++
+ idx = id
+ 
+ 
+@@ -105,7 +721,7 @@ def is_uploaded(item: str, filename_pattern: str) -> bool:
+     return int(output) == 2
+ 
+ 
+-def audit(group_id, chunk_ids=(0, 100), sizes=('', 's', 'm', 'l')) -> None:
++def audit(item_id, batch_ids=(0, 100), sizes=BATCH_SIZES) -> None:
+     """Check which cover batches have been uploaded to archive.org.
+ 
+     Checks the archive.org items pertaining to this `group` of up to
+@@ -114,19 +730,20 @@ def audit(group_id, chunk_ids=(0, 100), sizes=('', 's', 'm', 'l')) -> None:
+     e.g. 81) have been successfully uploaded.
+ 
+     {size}_covers_{group}_{chunk}:
+-    :param group_id: 4 digit, batches of 1M, 0000 to 9999M
+-    :param chunk_ids: (min, max) chunk_id range or max_chunk_id; 2 digit, batch of 10k from [00, 99]
++    :param item_id: 4 digit, batches of 1M, 0000 to 9999M
++    :param batch_ids: (min, max) chunk_id range or max_batch_id; 2 digit, batch of 10k from [00, 99]
++    :param sizes: tuple of sizes to check (default BATCH_SIZES)
+ 
+     """
+-    scope = range(*(chunk_ids if isinstance(chunk_ids, tuple) else (0, chunk_ids)))
++    scope = range(*(batch_ids if isinstance(batch_ids, tuple) else (0, batch_ids)))
+     for size in sizes:
+         prefix = f"{size}_" if size else ''
+-        item = f"{prefix}covers_{group_id:04}"
+-        files = (f"{prefix}covers_{group_id:04}_{i:02}" for i in scope)
++        item = f"{prefix}covers_{item_id:04}"
++        files = (f"{prefix}covers_{item_id:04}_{i:02}" for i in scope)
+         missing_files = []
+         sys.stdout.write(f"\n{size or 'full'}: ")
+         for f in files:
+-            if is_uploaded(item, f):
++            if Uploader.is_uploaded(item, f):
+                 sys.stdout.write(".")
+             else:
+                 sys.stdout.write("X")
+diff --git a/openlibrary/coverstore/code.py b/openlibrary/coverstore/code.py
+index c19afb46e..755d4e363 100644
+--- a/openlibrary/coverstore/code.py
++++ b/openlibrary/coverstore/code.py
+@@ -14,6 +14,7 @@ import textwrap
+ 
+ 
+ from openlibrary.coverstore import config, db
++from openlibrary.coverstore import archive
+ from openlibrary.coverstore.coverlib import read_file, read_image, save_image
+ from openlibrary.coverstore.utils import (
+     changequery,
+@@ -279,15 +280,19 @@ class cover:
+             url = zipview_url_from_id(int(value), size)
+             raise web.found(url)
+ 
+-        # covers_0008 partials [_00, _80] are tar'd in archive.org items
++        # Handle uploaded covers with IDs above 8M - redirect to Archive.org
++        # This handles both zips and tars in covers_XXXX format
+         if isinstance(value, int) or value.isnumeric():  # noqa: SIM102
+-            if 8810000 > int(value) >= 8000000:
++            cover_id = int(value)
++            # Check if cover is above the upload threshold (8M)
++            if cover_id >= 8000000:
+                 prefix = f"{size.lower()}_" if size else ""
+-                pid = "%010d" % int(value)
++                pid = "%010d" % cover_id
+                 item_id = f"{prefix}covers_{pid[:4]}"
+-                item_tar = f"{prefix}covers_{pid[:4]}_{pid[4:6]}.tar"
+-                item_file = f"{pid}{'-' + size.upper() if size else ''}"
+-                path = f"{item_id}/{item_tar}/{item_file}.jpg"
++                # Use zip format for new batches
++                item_zip = f"{prefix}covers_{pid[:4]}_{pid[4:6]}.zip"
++                item_file = f"{pid}{'-' + size.upper() if size else ''}.jpg"
++                path = f"{item_id}/{item_zip}/{item_file}"
+                 protocol = web.ctx.protocol
+                 raise web.found(f"{protocol}://archive.org/download/{path}")
+ 
+diff --git a/openlibrary/coverstore/schema.py b/openlibrary/coverstore/schema.py
+index 208ebc433..69b027cb9 100644
+--- a/openlibrary/coverstore/schema.py
++++ b/openlibrary/coverstore/schema.py
+@@ -28,6 +28,7 @@ def get_schema(engine='postgres'):
+         s.column('width', 'integer'),
+         s.column('height', 'integer'),
+         s.column('archived', 'boolean'),
++        s.column('uploaded', 'boolean'),
+         s.column('deleted', 'boolean', default=False),
+         s.column('created', 'timestamp', default=s.CURRENT_UTC_TIMESTAMP),
+         s.column('last_modified', 'timestamp', default=s.CURRENT_UTC_TIMESTAMP),
+diff --git a/openlibrary/coverstore/schema.sql b/openlibrary/coverstore/schema.sql
+index ce671dd7d..1c50084bb 100644
+--- a/openlibrary/coverstore/schema.sql
++++ b/openlibrary/coverstore/schema.sql
+@@ -20,6 +20,7 @@ create table cover (
+     width int,
+     height int,
+     archived boolean,
++    uploaded boolean,
+     deleted boolean default false,
+     created timestamp default(current_timestamp at time zone 'utc'),
+     last_modified timestamp default(current_timestamp at time zone 'utc')
+diff --git a/package-lock.json b/package-lock.json
+index 2759d17b2..8d758f518 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -47,7 +47,7 @@
+         "jquery": "3.6.0",
+         "jquery-colorbox": "1.6.4",
+         "jquery-ui": "1.13.2",
+-        "jquery-ui-touch-punch": "^0.2.3",
++        "jquery-ui-touch-punch": "0.2.3",
+         "jquery-validation": "1.19.3",
+         "less": "4.1.3",
+         "less-loader": "7.3.0",

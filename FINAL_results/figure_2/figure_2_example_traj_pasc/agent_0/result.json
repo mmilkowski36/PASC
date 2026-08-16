@@ -1,0 +1,11 @@
+{
+  "agent_id": "agent_0",
+  "seed_file": null,
+  "exit_status": "Submitted",
+  "status": "DONE",
+  "submission": "",
+  "trajectory_path": "runs/pasc_ds_v4_pro_python_199/instance_internetarchive__openlibrary-5069b09e5f64428dce59b33455c8bb17fe577070-v8717e18970bcdc4e0d2cea3b1527752b21e74866/pasc_gitops_20260517_122300_1779009780721311707/agent_0/trajectory.json",
+  "raw_patch_path": "runs/pasc_ds_v4_pro_python_199/instance_internetarchive__openlibrary-5069b09e5f64428dce59b33455c8bb17fe577070-v8717e18970bcdc4e0d2cea3b1527752b21e74866/pasc_gitops_20260517_122300_1779009780721311707/agent_0/raw.patch",
+  "container_id": "739ab8c57c27157c73f51c306a9ace5a1aa4fb5ce74f23663e15c8375086b75d",
+  "exception_str": ""
+}

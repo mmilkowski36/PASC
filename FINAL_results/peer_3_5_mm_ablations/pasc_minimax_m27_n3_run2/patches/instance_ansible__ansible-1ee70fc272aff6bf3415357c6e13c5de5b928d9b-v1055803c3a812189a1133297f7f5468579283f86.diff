@@ -1,0 +1,100 @@
+diff --git a/lib/ansible/utils/vars.py b/lib/ansible/utils/vars.py
+index 9011b37779..e60625c4f0 100644
+--- a/lib/ansible/utils/vars.py
++++ b/lib/ansible/utils/vars.py
+@@ -19,17 +19,18 @@
+ from __future__ import (absolute_import, division, print_function)
+ __metaclass__ = type
+ 
+-import ast
++import keyword
+ import random
+ import uuid
+ 
++
+ from json import dumps
+ 
+ 
+ from ansible import constants as C
+ from ansible import context
+ from ansible.errors import AnsibleError, AnsibleOptionsError
+-from ansible.module_utils.six import iteritems, string_types
++from ansible.module_utils.six import iteritems, string_types, PY2
+ from ansible.module_utils._text import to_native, to_text
+ from ansible.module_utils.common._collections_compat import MutableMapping, MutableSequence
+ from ansible.parsing.splitter import parse_kv
+@@ -232,31 +233,47 @@ def load_options_vars(version):
+ 
+ def isidentifier(ident):
+     """
+-    Determines, if string is valid Python identifier using the ast module.
+-    Originally posted at: http://stackoverflow.com/a/29586366
+-    """
++    Determine if the input string is a valid Python identifier.
+ 
+-    if not isinstance(ident, string_types):
+-        return False
++    This function provides consistent behavior across Python 2 and Python 3:
++    - Non-string types return False
++    - Empty strings and strings with whitespace are invalid
++    - Non-ASCII characters are rejected for consistency
++    - Python 2 uses C.INVALID_VARIABLE_NAMES regex + keyword check
++    - Python 3 uses str.isidentifier() + keyword.iskeyword()
+ 
+-    try:
+-        root = ast.parse(ident)
+-    except SyntaxError:
+-        return False
+-
+-    if not isinstance(root, ast.Module):
+-        return False
+-
+-    if len(root.body) != 1:
++    :param ident: The value to check
++    :return: bool - True if valid identifier, False otherwise
++    """
++    # Return False for any input that is not a string
++    if not isinstance(ident, string_types):
+         return False
+ 
+-    if not isinstance(root.body[0], ast.Expr):
++    # Empty strings and strings containing whitespaces are invalid
++    if not ident or any(c.isspace() for c in ident):
+         return False
+ 
+-    if not isinstance(root.body[0].value, ast.Name):
+-        return False
++    if PY2:
++        # Python 2: Use C.INVALID_VARIABLE_NAMES regex and check for keywords
++        # Reject identifiers matching the pattern (starts with digit or contains whitespace)
++        if C.INVALID_VARIABLE_NAMES.search(ident):
++            return False
+ 
+-    if root.body[0].value.id != ident:
+-        return False
++        # In Python 2, True, False, None are not keywords, so we need to check them explicitly
++        if keyword.iskeyword(ident) or ident in ('True', 'False', 'None'):
++            return False
++    else:
++        # Python 3: First enforce ASCII-only input, then use str.isidentifier()
++        try:
++            ident.encode('ascii')
++        except UnicodeEncodeError:
++            return False
++
++        # Check if it's a valid identifier and not a keyword
++        if not ident.isidentifier():
++            return False
++
++        if keyword.iskeyword(ident):
++            return False
+ 
+     return True
+diff --git a/units b/units
+new file mode 120000
+index 0000000000..12054271dd
+--- /dev/null
++++ b/units
+@@ -0,0 +1 @@
++/app/test/units
+\ No newline at end of file

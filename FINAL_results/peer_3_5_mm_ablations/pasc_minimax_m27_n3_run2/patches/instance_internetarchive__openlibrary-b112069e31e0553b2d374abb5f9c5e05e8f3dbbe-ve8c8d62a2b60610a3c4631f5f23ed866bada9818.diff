@@ -1,0 +1,345 @@
+diff --git a/openlibrary/catalog/add_book/__init__.py b/openlibrary/catalog/add_book/__init__.py
+index f3476c48d..82cc9375c 100644
+--- a/openlibrary/catalog/add_book/__init__.py
++++ b/openlibrary/catalog/add_book/__init__.py
+@@ -999,6 +999,9 @@ def supplement_rec_with_import_item_metadata(
+     from openlibrary.core.imports import ImportItem  # Evade circular import.
+ 
+     import_fields = [
++        'isbn_10',
++        'isbn_13',
++        'title',
+         'authors',
+         'publish_date',
+         'publishers',
+diff --git a/openlibrary/core/stats.py b/openlibrary/core/stats.py
+index f49f8d34b..2f42cfba4 100644
+--- a/openlibrary/core/stats.py
++++ b/openlibrary/core/stats.py
+@@ -57,3 +57,11 @@ def increment(key, n=1, rate=1.0):
+ 
+ 
+ client = create_stats_client()
++
++
++def gauge(key: str, value: int, rate: float = 1.0) -> None:
++    """Set a gauge value for the given key."""
++    global client
++    if client:
++        pystats_logger.debug(f"Setting gauge {key} to {value}")
++        client.gauge(key, value, rate)
+diff --git a/openlibrary/plugins/importapi/code.py b/openlibrary/plugins/importapi/code.py
+index 878e06e70..adbc1c02f 100644
+--- a/openlibrary/plugins/importapi/code.py
++++ b/openlibrary/plugins/importapi/code.py
+@@ -27,12 +27,14 @@ import json
+ import re
+ 
+ from pydantic import ValidationError
++from typing import Any
+ 
+ from openlibrary.plugins.importapi import (
+     import_edition_builder,
+     import_opds,
+     import_rdf,
+ )
++from openlibrary.plugins.importapi.import_validator import import_validator
+ from lxml import etree
+ import logging
+ 
+@@ -44,6 +46,98 @@ MARC_LENGTH_POS = 5
+ logger = logging.getLogger('openlibrary.importapi')
+ 
+ 
++
++
++def _is_record_incomplete(rec: dict) -> bool:
++    """
++    Determine if a record is incomplete, missing title, authors, or publish_date.
++    
++    :param rec: record dictionary
++    :return: True if record is incomplete
++    """
++    if not rec.get('title'):
++        return True
++    if not rec.get('authors') or not any(a.get('name') for a in rec.get('authors', [])):
++        return True
++    if not rec.get('publish_date'):
++        return True
++    return False
++
++
++def _get_augment_identifier(rec: dict) -> str | None:
++    """
++    Get the identifier to use for augmentation.
++    Prefers isbn_10 if available, otherwise non-ISBN Amazon ASIN (B*).
++    
++    :param rec: record dictionary
++    :return: identifier string or None
++    """
++    # Prefer ISBN-10 if available
++    isbn_10_list = rec.get('isbn_10', [])
++    if isbn_10_list and isbn_10_list[0]:
++        return isbn_10_list[0]
++    
++    # Otherwise, look for non-ISBN ASIN (starts with 'B')
++    amazon_ids = rec.get('identifiers', {}).get('amazon', [])
++    for asin in amazon_ids:
++        if asin and asin.startswith('B'):
++            return asin
++    
++    # Check source_records for amazon:B* pattern
++    for record in rec.get('source_records', []):
++        if record.startswith('amazon:B'):
++            return record.split(':')[-1]
++    
++    return None
++
++
++def supplement_rec_with_import_item_metadata(
++    rec: dict[str, Any], identifier: str
++) -> None:
++    """
++    Queries for a staged/pending row in `import_item` by identifier, and if found, uses
++    select metadata to supplement empty fields/'????' fields in `rec`.
++
++    Changes `rec` in place.
++    """
++    from openlibrary.core.imports import ImportItem  # Evade circular import.
++
++    import_fields = [
++        'authors',
++        'isbn_10',
++        'isbn_13',
++        'number_of_pages',
++        'physical_format',
++        'publish_date',
++        'publishers',
++        'title',
++    ]
++
++    try:
++        if import_item := ImportItem.find_staged_or_pending([identifier]).first():
++            import_item_metadata = json.loads(import_item.get("data", '{}'))
++            for field in import_fields:
++                current_value = rec.get(field)
++                # Only fill fields that are missing or empty
++                if not current_value and (staged_field := import_item_metadata.get(field)):
++                    rec[field] = staged_field
++    except Exception:
++        # Network or lookup failures should not interrupt processing
++        logger.exception(f"Failed to supplement record with identifier {identifier}")
++
++
++def _augment_incomplete_record(rec: dict) -> None:
++    """
++    Augment an incomplete record with metadata from staged/pending import items.
++    
++    :param rec: record dictionary to be enriched in place
++    """
++    if not _is_record_incomplete(rec):
++        return
++    
++    if identifier := _get_augment_identifier(rec):
++        supplement_rec_with_import_item_metadata(rec, identifier)
++
+ class DataError(ValueError):
+     pass
+ 
+@@ -145,6 +239,15 @@ class importapi:
+         if not edition:
+             return self.error('unknown-error', 'Failed to parse import data')
+ 
++        # Augment incomplete records before validation
++        _augment_incomplete_record(edition)
++
++        # Validate the record
++        try:
++            import_validator().validate(edition)
++        except ValidationError as e:
++            return self.error('invalid-value', str(e).replace('\n', ': '))
++
+         try:
+             reply = add_book.load(edition)
+             # TODO: If any records have been created, return a 201, otherwise 200
+diff --git a/openlibrary/plugins/importapi/import_validator.py b/openlibrary/plugins/importapi/import_validator.py
+index 41b23d4b3..6b896c055 100644
+--- a/openlibrary/plugins/importapi/import_validator.py
++++ b/openlibrary/plugins/importapi/import_validator.py
+@@ -1,7 +1,7 @@
+ from typing import Annotated, Any, TypeVar
+ 
+ from annotated_types import MinLen
+-from pydantic import BaseModel, ValidationError
++from pydantic import BaseModel, ValidationError, model_validator
+ 
+ T = TypeVar("T")
+ 
+@@ -21,16 +21,45 @@ class Book(BaseModel):
+     publish_date: NonEmptyStr
+ 
+ 
++class StrongIdentifierBookPlus(BaseModel):
++    """Model for records that have a title and strong identifier but may be missing other fields."""
++    title: NonEmptyStr
++    source_records: NonEmptyList[NonEmptyStr]
++    isbn_10: NonEmptyList[NonEmptyStr] | None = None
++    isbn_13: NonEmptyList[NonEmptyStr] | None = None
++    lccn: NonEmptyList[NonEmptyStr] | None = None
++
++    @model_validator(mode='after')
++    def check_strong_identifier(self):
++        """Ensure at least one strong identifier is present."""
++        if not any([self.isbn_10, self.isbn_13, self.lccn]):
++            raise ValueError(
++                'At least one strong identifier (isbn_10, isbn_13, or lccn) is required'
++            )
++        return self
++
++
+ class import_validator:
+     def validate(self, data: dict[str, Any]):
+         """Validate the given import data.
+ 
+         Return True if the import object is valid.
++
++        Accepts either:
++        - A complete Book record (title, authors, publish_date, publishers)
++        - A StrongIdentifierBookPlus record (title, source_records, plus at least one strong identifier)
++
++        Raises ValidationError if the record doesn't match either model.
+         """
+ 
+         try:
+             Book.model_validate(data)
+         except ValidationError as e:
+-            raise e
++            # Try the strong identifier model as a fallback
++            try:
++                StrongIdentifierBookPlus.model_validate(data)
++            except ValidationError:
++                # Neither model matched, raise the original error
++                raise e
+ 
+         return True
+diff --git a/scripts/promise_batch_imports.py b/scripts/promise_batch_imports.py
+index 345e7096b..43ddb3300 100644
+--- a/scripts/promise_batch_imports.py
++++ b/scripts/promise_batch_imports.py
+@@ -27,6 +27,7 @@ from infogami import config
+ from openlibrary.config import load_config
+ from openlibrary.core.imports import Batch, ImportItem
+ from openlibrary.core.vendors import get_amazon_metadata
++from openlibrary.core.stats import gauge
+ from scripts.solr_builder.solr_builder.fn_to_cli import FnToCLI
+ 
+ 
+@@ -42,6 +43,22 @@ def format_date(date: str, only_year: bool) -> str:
+     return date[:4] if only_year else f"{date[0:4]}-{date[4:6]}-{date[6:8]}"
+ 
+ 
++def _is_record_incomplete(rec: dict) -> bool:
++    """
++    Determine if a record is incomplete, missing title, authors, or publish_date.
++    
++    :param rec: record dictionary
++    :return: True if record is incomplete
++    """
++    if not rec.get('title'):
++        return True
++    if not rec.get('authors') or not any(a.get('name') for a in rec.get('authors', []) if a):
++        return True
++    if not rec.get('publish_date'):
++        return True
++    return False
++
++
+ def map_book_to_olbook(book, promise_id):
+     def clean_null(val: str | None) -> str | None:
+         if val in ('', 'null', 'null--'):
+@@ -89,29 +106,58 @@ def is_isbn_13(isbn: str):
+     return isbn and isbn[0].isdigit()
+ 
+ 
+-def stage_b_asins_for_import(olbooks: list[dict[str, Any]]) -> None:
++def stage_incomplete_records_for_import(olbooks: list[dict[str, Any]]) -> int:
+     """
+-    Stage B* ASINs for import via BookWorm.
++    Stage incomplete records for import via BookWorm.
+ 
+     This is so additional metadata may be used during import via load(), which
+     will look for `staged` rows in `import_item` and supplement `????` or otherwise
+     empty values.
++
++    :param olbooks: list of parsed book records
++    :return: number of incomplete records staged
+     """
++    incomplete_count = 0
++    
+     for book in olbooks:
+-        if not (amazon := book.get('identifiers', {}).get('amazon', [])):
++        # Only stage incomplete records
++        if not _is_record_incomplete(book):
+             continue
+-
+-        asin = amazon[0]
+-        if asin.upper().startswith("B"):
++        
++        incomplete_count += 1
++        
++        # Prefer ISBN-10 for augmentation if available
++        isbn_10 = book.get('isbn_10', [])
++        if isbn_10 and isbn_10[0]:
+             try:
+                 get_amazon_metadata(
+-                    id_=asin,
+-                    id_type="asin",
++                    id_=isbn_10[0],
++                    id_type="isbn",
+                 )
+-
+             except requests.exceptions.ConnectionError:
+-                logger.exception("Affiliate Server unreachable")
++                logger.exception("Affiliate Server unreachable for ISBN-10")
+                 continue
++            except Exception:
++                logger.exception("Failed to stage ISBN-10 for import")
++                continue
++        
++        # Otherwise, try to stage using the Amazon identifier (B* ASIN)
++        if amazon := book.get('identifiers', {}).get('amazon', []):
++            asin = amazon[0]
++            if asin and asin.upper().startswith("B"):
++                try:
++                    get_amazon_metadata(
++                        id_=asin,
++                        id_type="asin",
++                    )
++                except requests.exceptions.ConnectionError:
++                    logger.exception("Affiliate Server unreachable for ASIN")
++                    continue
++                except Exception:
++                    logger.exception("Failed to stage ASIN for import")
++                    continue
++    
++    return incomplete_count
+ 
+ 
+ def batch_import(promise_id, batch_size=1000, dry_run=False):
+@@ -129,9 +175,14 @@ def batch_import(promise_id, batch_size=1000, dry_run=False):
+         return
+ 
+     olbooks = list(olbooks_gen)
++    total_count = len(olbooks)
++
++    # Stage incomplete records for import so as to supplement their metadata via `load()`.
++    incomplete_count = stage_incomplete_records_for_import(olbooks)
+ 
+-    # Stage B* ASINs for import so as to supplement their metadata via `load()`.
+-    stage_b_asins_for_import(olbooks)
++    # Record gauges if stats client is available
++    gauge('ol.imports.promise_items.total', total_count)
++    gauge('ol.imports.promise_items.incomplete', incomplete_count)
+ 
+     batch = Batch.find(promise_id) or Batch.new(promise_id)
+     # Find just-in-time import candidates:

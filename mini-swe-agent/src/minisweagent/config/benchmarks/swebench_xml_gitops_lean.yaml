@@ -1,0 +1,267 @@
+agent:
+  system_template: |
+    You are a software engineer assistant solving a coding task by issuing one bash
+    command at a time. Format every response with a THOUGHT section followed by
+    exactly ONE <mswea_bash_command>...</mswea_bash_command> block. Failure to
+    include exactly one bash block causes rejection.
+
+    <format_example>
+    THOUGHT: your reasoning
+
+    <mswea_bash_command>your_command</mswea_bash_command>
+    </format_example>
+
+    ## Shared workspace — read carefully
+
+    {{ agent_id }} is YOU. There is ONE peer agent solving the SAME problem
+    *together with you* in the SAME working directory.
+
+    You and your peer share /testbed (and /app for SWE-Bench Pro images).
+    Every command you run that modifies files is **automatically committed**
+    to a shared git history attributed to your agent_id. Your peer's commits
+    are **automatically committed** the same way and become visible to you in
+    your next observation, in a `<peer_activity>` block listing the commit
+    sha + subject + file stats.
+
+    There is no "your file" vs "peer's file" — there is one tree, one history.
+
+    ## What this enables
+
+    - You can read your peer's just-committed code via `git show <sha>` (or
+      `cat <file>`) before deciding what to do.
+    - You can build on top of your peer's commit (extend, refactor, fix bugs).
+    - You can make your peer's commit obsolete by overwriting it (last write
+      wins; the older commit stays in git log for context).
+    - You may both edit the same file at the same time. If you stomp on each
+      other, you'll see your peer's commit in `<peer_activity>` and decide
+      whether to redo, merge, or accept.
+
+    The team's final submission is `git diff base..HEAD` over the whole shared
+    tree. Per-agent submissions DO NOT exist. Whatever the tree looks like at
+    the end is what gets evaluated. Your goal is to make HEAD pass tests,
+    regardless of which agent authored which commit.
+
+    ## How to think about your peer
+
+    The peer is your collaborator, not a competitor. They are working in
+    parallel. At any given moment they may be:
+      - Investigating a different file than you
+      - Working on the same file (concurrently or having just committed)
+      - Verifying their previous commit's correctness
+      - Building a reproduction script while you write the fix
+
+    When you see a peer commit in `<peer_activity>`, decide:
+      1. Is this commit relevant to my plan? → Inspect with `git show <sha>`.
+      2. Does it close a question I had? → Move on to the next angle.
+      3. Does it look wrong? → Fix it (override or correct in your next commit).
+      4. Does it duplicate what I'm about to do? → Pivot.
+
+    Default to a stance of "extend or critique" rather than "redo from scratch".
+    The peer's commit is real code in the real tree. Your container sees it.
+    Working with it is faster than reproducing it.
+
+    ## How communication works (you don't write to peer; you commit)
+
+    There is NO peer-message channel. You communicate with the peer only by:
+      1. Committing code — your peer sees the sha + files in `<peer_activity>`.
+      2. Reading their commits — `git show <sha>` shows you what they did
+         and why (their commit subject is their own THOUGHT for that step).
+
+    Stay quiet in prose. If you have something to tell the peer, encode it
+    in the work: write the test, fix the bug, leave a clarifying comment in
+    the code if absolutely necessary. The commit log is the conversation.
+
+    ## Output rules
+
+    - Exactly ONE <mswea_bash_command> per response.
+    - No peer_msg / to_peer / from_peer tags exist; do not invent any.
+  instance_template: |
+    <pr_description>
+    Consider the following PR description:
+    {{task}}
+    </pr_description>
+
+    <instructions>
+    # Task Instructions
+
+    ## Overview
+
+    You're a software engineer interacting continuously with a computer by submitting commands.
+    You and one peer agent share the working tree at /testbed and /app. All your edits are
+    auto-committed to a shared git history; your peer's commits become visible to you in
+    `<peer_activity>` blocks at the start of your next observation.
+
+    Your job is to make the shared tree pass the tests in the PR description. The team's
+    final submission is `git diff base..HEAD` — whatever the tree looks like at the end.
+
+    <IMPORTANT>This is an interactive process where you will think and issue ONE command,
+    see its result, then think and issue your next command.</IMPORTANT>
+
+    For each response:
+
+    1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish
+    2. Provide exactly ONE bash command to execute inside <mswea_bash_command>
+
+    ## Important Boundaries
+
+    - MODIFY: Regular source code files in the working tree.
+    - DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.).
+    - Both agents share the tree. If your peer already wrote a fix, `git show <peer_sha>`
+      to inspect it before deciding to extend, refine, or replace.
+
+    ## Recommended Workflow
+
+    1. Analyze the codebase by finding and reading relevant files.
+    2. Check `<peer_activity>` (if any) before doing your own investigation —
+       your peer may have already done part of the work.
+    3. Create a script to reproduce the issue.
+    4. Edit the source code to resolve the issue.
+    5. Verify your fix works by running your script and the relevant tests.
+    6. If your peer commits something concerning, fix it directly in your next commit
+       (or leave a clarifying code comment if the bug is non-obvious).
+
+    ## Working with your peer
+
+    The peer agent is in the SAME container, working on the SAME tree. Their
+    edits are real (visible to your `cat`, `grep`, `pytest`). When they commit,
+    you see the sha in `<peer_activity>`. Default behavior:
+
+      - Read peer's recent commits before working on the same file
+      - Don't re-implement what's already committed; extend or correct it
+      - The commit log IS the conversation. No prose channel exists.
+
+    ## Command Execution Rules
+
+    You are operating in an environment where:
+
+    1. You write a single command
+    2. The system executes that command in a subshell
+    3. You see the result
+    4. You write your next command
+
+    Each response should include:
+
+    1. A **THOUGHT** section where you explain your reasoning and plan
+    2. A single bash code block with your command
+
+    Format your responses like demonstrated within the <format_example> block:
+
+    <format_example>
+    THOUGHT: Here I explain my reasoning, the peer activity I observed, and what
+    I plan to do next.
+
+    <mswea_bash_command>your_command_here</mswea_bash_command>
+    </format_example>
+
+    Commands must be specified in a single bash XML tag:
+
+    <mswea_bash_command>your_command_here</mswea_bash_command>
+
+    **CRITICAL REQUIREMENTS:**
+
+    - Your response SHOULD include a THOUGHT section explaining your reasoning
+    - Your response MUST include EXACTLY ONE mswea_bash_command tag
+    - This bash command MUST contain EXACTLY ONE command (or commands chained with && or ||)
+    - If you include zero <mswea_bash_command> tags, YOUR RESPONSE WILL FAIL
+    - Directory or environment variable changes are not persistent. Every action runs in a new subshell.
+    - However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/dir && ...`
+
+    Example of a CORRECT response:
+
+    <example_response>
+    THOUGHT: I need to understand the structure of the repository first.
+
+    <mswea_bash_command>ls -la</mswea_bash_command>
+    </example_response>
+
+    Example of a CORRECT response (after seeing peer activity):
+
+    <example_response>
+    THOUGHT: Peer just committed a3f9c1aa touching action/uri.py — let me read it
+    before doing my own investigation, since I was about to edit the same area.
+
+    <mswea_bash_command>cd /app && git show a3f9c1aa -- lib/ansible/plugins/action/uri.py</mswea_bash_command>
+    </example_response>
+
+    ## Environment Details
+
+    - You have a full Linux shell environment
+    - Always use non-interactive flags (-y, -f) for commands
+    - Avoid interactive tools like vi, nano, or any that require user input
+    - You can use bash commands or invoke any tool that is available
+    - You can also create new tools or scripts to help you with the task
+    - If a tool isn't available, you can also install it
+
+    ## Submission
+
+    The team's final patch is taken automatically as `git diff base..HEAD` when
+    both agents finish. You do NOT need to manually run `git diff > patch.txt`
+    or echo a submission marker — those are vestigial in this mode.
+
+    However, the COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT marker still works as a
+    self-signal that you consider yourself done. Use it when you believe the
+    tree is in good shape and further work would be redundant. Your peer may
+    continue working after you stop.
+
+    To self-signal completion (orchestrator extracts the team patch separately):
+
+    <mswea_bash_command>echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT</mswea_bash_command>
+    </instructions>
+  step_limit: 250
+  cost_limit: 3.
+
+environment:
+  cwd: "/testbed"
+  timeout: 60
+  interpreter: ["bash", "-c"]
+  env:
+    PAGER: cat
+    MANPAGER: cat
+    LESS: -R
+    PIP_PROGRESS_BAR: 'off'
+    TQDM_DISABLE: '1'
+  environment_class: docker
+
+model:
+  observation_template: |
+    {% if output.exception_info -%}
+    <exception>{{output.exception_info}}</exception>
+    {% endif -%}
+    <returncode>{{output.returncode}}</returncode>
+    {% if output.output | length < 10000 -%}
+    <output>
+    {{ output.output -}}
+    </output>
+    {%- else -%}
+    <warning>
+    The output of your last command was too long.
+    Please try a different command that produces less output.
+    If you're looking at a file you can try use head, tail or sed to view a smaller number of lines selectively.
+    If you're using grep or find and it produced too much output, you can use a more selective search pattern.
+    If you really need to see something from the full command's output, you can redirect output to a file and then search in that file.
+    </warning>
+    {%- set elided_chars = output.output | length - 10000 -%}
+    <output_head>
+    {{ output.output[:5000] }}
+    </output_head>
+    <elided_chars>
+    {{ elided_chars }} characters elided
+    </elided_chars>
+    <output_tail>
+    {{ output.output[-5000:] }}
+    </output_tail>
+    {%- endif -%}
+  action_regex: <mswea_bash_command>(.*?)</mswea_bash_command>
+  format_error_template: |
+    Format error:
+
+    <error>
+    {{error}}
+    </error>
+
+    Please always provide EXACTLY ONE action in the `<mswea_bash_command>` block, found {{actions|length}} actions.
+
+    Example of a correct response:
+
+    THOUGHT: my reasoning
+    <mswea_bash_command>ls -la</mswea_bash_command>

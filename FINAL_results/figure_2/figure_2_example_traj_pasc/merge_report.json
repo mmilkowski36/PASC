@@ -1,0 +1,88 @@
+{
+  "instance_id": "instance_internetarchive__openlibrary-5069b09e5f64428dce59b33455c8bb17fe577070-v8717e18970bcdc4e0d2cea3b1527752b21e74866",
+  "coordination_mode": "gitops",
+  "workspace_mode": "shared",
+  "merge_strategy": "team_patch_head_diff",
+  "base_commit": "facafbe7339ca48a33e0d07e089e99b2cf6235df",
+  "head_commits": {
+    "agent_0": "43655f121a3a4af041e6d39fa82ba848334da34e",
+    "agent_1": "43655f121a3a4af041e6d39fa82ba848334da34e"
+  },
+  "headline_agent_id": "agent_0",
+  "patches": {
+    "agent_0": {
+      "bytes": 268057,
+      "path": "patches/agent_0.diff"
+    },
+    "agent_1": {
+      "bytes": 268057,
+      "path": "patches/agent_1.diff"
+    }
+  },
+  "commit_history": [
+    {
+      "sha": "75c423526b5058852eb8acff7ed4c62f0e9e346f",
+      "agent_id": "agent_0",
+      "step": 2,
+      "subject": "agent_0 step 2: The user wants me to fix a bug where `Booknotes.update_work_id` deletes booknotes when there's a conflict (i.e., the target work_id alrea..."
+    },
+    {
+      "sha": "dea30c45c3295a5becb34849498d2f21e26e85a9",
+      "agent_id": "agent_0",
+      "step": 21,
+      "subject": "agent_0 step 21: Now I'll edit the file to: 1. Change `update_work_ids_individually` to not delete on conflict, but just record failed_deletes. 2. Change ..."
+    },
+    {
+      "sha": "41227d1d917095ad9c9d59aea9dd1081d486138d",
+      "agent_id": "agent_1",
+      "step": 21,
+      "subject": "agent_1 step 21: Good, that's the original code. Now I need to: 1. Revert `db.py` to this original version (restore the delete-on-conflict behavior and tu..."
+    },
+    {
+      "sha": "bb08c61b4ff9655f1abd9264d9ac8f9603ef6e3b",
+      "agent_id": "agent_0",
+      "step": 40,
+      "subject": "agent_0 step 40: There's a syntax error in my python script. The issue is with the triple-quoted string. Let me use a different approach - write the file ..."
+    },
+    {
+      "sha": "04de3ca5f10a29ac2c1b355f5b971510f344d680",
+      "agent_id": "agent_1",
+      "step": 23,
+      "subject": "agent_1 step 23: Tests pass. Now I need to add the override for `Booknotes.update_work_id` in `booknotes.py`. The new method should: 1. Try to bulk-update..."
+    },
+    {
+      "sha": "43655f121a3a4af041e6d39fa82ba848334da34e",
+      "agent_id": "agent_0",
+      "step": 49,
+      "subject": "agent_0 step 49: The sed didn't change it. Let me use a different approach - replace the specific line."
+    }
+  ],
+  "agent_results": {
+    "agent_0": {
+      "agent_id": "agent_0",
+      "seed_file": null,
+      "exit_status": "Submitted",
+      "status": "DONE",
+      "submission": "",
+      "trajectory_path": "runs/pasc_ds_v4_pro_python_199/instance_internetarchive__openlibrary-5069b09e5f64428dce59b33455c8bb17fe577070-v8717e18970bcdc4e0d2cea3b1527752b21e74866/pasc_gitops_20260517_122300_1779009780721311707/agent_0/trajectory.json",
+      "raw_patch_path": "runs/pasc_ds_v4_pro_python_199/instance_internetarchive__openlibrary-5069b09e5f64428dce59b33455c8bb17fe577070-v8717e18970bcdc4e0d2cea3b1527752b21e74866/pasc_gitops_20260517_122300_1779009780721311707/agent_0/raw.patch",
+      "container_id": "739ab8c57c27157c73f51c306a9ace5a1aa4fb5ce74f23663e15c8375086b75d",
+      "exception_str": ""
+    },
+    "agent_1": {
+      "agent_id": "agent_1",
+      "seed_file": null,
+      "exit_status": "Submitted",
+      "status": "DONE",
+      "submission": "",
+      "trajectory_path": "runs/pasc_ds_v4_pro_python_199/instance_internetarchive__openlibrary-5069b09e5f64428dce59b33455c8bb17fe577070-v8717e18970bcdc4e0d2cea3b1527752b21e74866/pasc_gitops_20260517_122300_1779009780721311707/agent_1/trajectory.json",
+      "raw_patch_path": "runs/pasc_ds_v4_pro_python_199/instance_internetarchive__openlibrary-5069b09e5f64428dce59b33455c8bb17fe577070-v8717e18970bcdc4e0d2cea3b1527752b21e74866/pasc_gitops_20260517_122300_1779009780721311707/agent_1/raw.patch",
+      "container_id": "739ab8c57c27157c73f51c306a9ace5a1aa4fb5ce74f23663e15c8375086b75d",
+      "exception_str": ""
+    }
+  },
+  "seed_slots": [
+    null,
+    null
+  ]
+}

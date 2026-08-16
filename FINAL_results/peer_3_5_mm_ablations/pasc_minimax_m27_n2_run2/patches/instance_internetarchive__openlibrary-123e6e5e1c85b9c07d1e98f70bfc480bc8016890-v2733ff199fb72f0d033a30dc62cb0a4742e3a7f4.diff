@@ -1,0 +1,335 @@
+diff --git a/scripts/affiliate_server.py b/scripts/affiliate_server.py
+index 5746f38b3..da6243cce 100644
+--- a/scripts/affiliate_server.py
++++ b/scripts/affiliate_server.py
+@@ -96,10 +96,10 @@ web.amazon_lookup_thread = None
+ 
+ class Priority(Enum):
+     """
+-    Priority for the `PrioritizedISBN` class.
++    Priority for the `PrioritizedIdentifier` class.
+ 
+     `queue.PriorityQueue` has a lowest-value-is-highest-priority system, but
+-    setting `PrioritizedISBN.priority` to 0 can make it look as if priority is
++    setting `PrioritizedIdentifier.priority` to 0 can make it look as if priority is
+     disabled. Using an `Enum` can help with that.
+     """
+ 
+@@ -113,9 +113,9 @@ class Priority(Enum):
+ 
+ 
+ @dataclass(order=True, slots=True)
+-class PrioritizedISBN:
++class PrioritizedIdentifier:
+     """
+-    Represent an ISBN's priority in the queue. Sorting is based on the `priority`
++    Represent an identifier's priority in the queue. Sorting is based on the `priority`
+     attribute, then the `timestamp` to solve tie breaks within a specific priority,
+     with priority going to whatever `min([items])` would return.
+     For more, see https://docs.python.org/3/library/queue.html#queue.PriorityQueue.
+@@ -123,24 +123,34 @@ class PrioritizedISBN:
+     Therefore, priority 0, which is equivalent to `Priority.HIGH`, is the highest
+     priority.
+ 
+-    This exists so certain ISBNs can go to the front of the queue for faster
++    This exists so certain identifiers can go to the front of the queue for faster
+     processing as their look-ups are time sensitive and should return look up data
+     to the caller (e.g. interactive API usage through `/isbn`).
+ 
+-    Note: also handles Amazon-specific ASINs.
++    Supports both ISBN-13 and Amazon-specific ASINs.
+     """
+ 
+-    isbn: str = field(compare=False)
++    identifier: str = field(compare=False)
++    stage_import: bool = field(default=True, compare=False)
+     priority: Priority = field(default=Priority.LOW)
+     timestamp: datetime = field(default_factory=datetime.now)
+ 
++    def __eq__(self, other):
++        if isinstance(other, PrioritizedIdentifier):
++            return self.identifier == other.identifier
++        return NotImplemented
++
++    def __hash__(self):
++        return hash(self.identifier)
++
+     def to_dict(self):
+         """
+-        Convert the PrioritizedISBN object to a dictionary representation suitable
++        Convert the PrioritizedIdentifier object to a dictionary representation suitable
+         for JSON serialization.
+         """
+         return {
+-            "isbn": self.isbn,
++            "identifier": self.identifier,
++            "stage_import": self.stage_import,
+             "priority": self.priority.name,
+             "timestamp": self.timestamp.isoformat(),
+         }
+@@ -399,7 +409,7 @@ class Submit:
+ 
+         `Priority.HIGH` is set when `?high_priority=true` and is the highest priority.
+         It is used when the caller is waiting for a response with the AMZ data, if
+-        available. See `PrioritizedISBN` for more on prioritization.
++        available. See `PrioritizedIdentifier` for more on prioritization.
+ 
+         NOTE: For this API, "ASINs" are ISBN 10s when valid ISBN 10s, and otherwise
+         they are Amazon-specific identifiers starting with "B".
+@@ -432,7 +442,7 @@ class Submit:
+         # Cache misses will be submitted to Amazon as ASINs (isbn10 if possible, or
+         # an 'true' ASIN otherwise) and the response will be `staged` for import.
+         if asin not in web.amazon_queue.queue:
+-            asin_queue_item = PrioritizedISBN(isbn=asin, priority=priority)
++            asin_queue_item = PrioritizedIdentifier(identifier=asin, priority=priority)
+             web.amazon_queue.put_nowait(asin_queue_item)
+ 
+         # Give us a snapshot over time of how many new isbns are currently queued
+diff --git a/scripts/tests/test_affiliate_server.py b/scripts/tests/test_affiliate_server.py
+index c3366db96..ecd67322b 100644
+--- a/scripts/tests/test_affiliate_server.py
++++ b/scripts/tests/test_affiliate_server.py
+@@ -17,7 +17,7 @@ sys.modules['_init_path'] = MagicMock()
+ 
+ from openlibrary.mocks.mock_infobase import mock_site  # noqa: F401
+ from scripts.affiliate_server import (  # noqa: E402
+-    PrioritizedISBN,
++    PrioritizedIdentifier,
+     Priority,
+     Submit,
+     get_isbns_from_book,
+@@ -129,17 +129,19 @@ def test_get_isbns_from_books():
+     ]
+ 
+ 
+-def test_prioritized_isbn_can_serialize_to_json() -> None:
++def test_prioritized_identifier_can_serialize_to_json() -> None:
+     """
+-    `PrioritizedISBN` needs to be be serializable to JSON because it is sometimes
++    `PrioritizedIdentifier` needs to be serializable to JSON because it is sometimes
+     called in, e.g. `json.dumps()`.
+     """
+-    p_isbn = PrioritizedISBN(isbn="1111111111", priority=Priority.HIGH)
+-    dumped_isbn = json.dumps(p_isbn.to_dict())
+-    dict_isbn = json.loads(dumped_isbn)
+-
+-    assert dict_isbn["priority"] == "HIGH"
+-    assert isinstance(dict_isbn["timestamp"], str)
++    p_id = PrioritizedIdentifier(identifier="1111111111", priority=Priority.HIGH)
++    dumped_id = json.dumps(p_id.to_dict())
++    dict_id = json.loads(dumped_id)
++
++    assert dict_id["identifier"] == "1111111111"
++    assert dict_id["priority"] == "HIGH"
++    assert dict_id["stage_import"] is True
++    assert isinstance(dict_id["timestamp"], str)
+ 
+ 
+ @pytest.mark.parametrize(
+diff --git a/scripts/tests/test_prioritized_identifier.py b/scripts/tests/test_prioritized_identifier.py
+new file mode 100644
+index 000000000..d1110292d
+--- /dev/null
++++ b/scripts/tests/test_prioritized_identifier.py
+@@ -0,0 +1,59 @@
++"""Test equality and hash for set uniqueness"""
++import sys
++from unittest.mock import MagicMock
++
++sys.modules['_init_path'] = MagicMock()
++
++import pytest
++
++def test_prioritized_identifier_equality():
++    from scripts.affiliate_server import PrioritizedIdentifier, Priority
++    
++    item1 = PrioritizedIdentifier(identifier="1234567890")
++    item2 = PrioritizedIdentifier(identifier="1234567890")
++    item3 = PrioritizedIdentifier(identifier="0987654321")
++    
++    # Same identifier should be equal
++    assert item1 == item2
++    
++    # Different identifiers should not be equal
++    assert item1 != item3
++    
++    # Hash should be same for same identifier
++    assert hash(item1) == hash(item2)
++    
++    # Hash should be different for different identifiers
++    assert hash(item1) != hash(item3)
++
++def test_prioritized_identifier_set_uniqueness():
++    from scripts.affiliate_server import PrioritizedIdentifier, Priority
++    
++    item1 = PrioritizedIdentifier(identifier="1234567890")
++    item2 = PrioritizedIdentifier(identifier="1234567890")
++    item3 = PrioritizedIdentifier(identifier="0987654321")
++    
++    test_set = {item1, item2, item3}
++    
++    # Should deduplicate - only 2 unique identifiers
++    assert len(test_set) == 2
++
++def test_prioritized_identifier_to_dict():
++    from scripts.affiliate_server import PrioritizedIdentifier, Priority
++    
++    item = PrioritizedIdentifier(identifier="1234567890", priority=Priority.HIGH)
++    d = item.to_dict()
++    
++    assert "identifier" in d
++    assert "stage_import" in d
++    assert "priority" in d
++    assert "timestamp" in d
++    assert d["identifier"] == "1234567890"
++    assert d["priority"] == "HIGH"
++    assert d["stage_import"] == True
++
++def test_prioritized_identifier_stage_import_default():
++    from scripts.affiliate_server import PrioritizedIdentifier
++    
++    # stage_import should default to True
++    item = PrioritizedIdentifier(identifier="1234567890")
++    assert item.stage_import == True
+diff --git a/test_reproduction.py b/test_reproduction.py
+new file mode 100644
+index 000000000..74390e258
+--- /dev/null
++++ b/test_reproduction.py
+@@ -0,0 +1,136 @@
++"""
++Reproduction script to test the requirements for PrioritizedIdentifier:
++"""
++
++import json
++import sys
++from typing import Any
++from unittest.mock import MagicMock
++
++sys.modules['_init_path'] = MagicMock()
++
++# Add scripts to path
++sys.path.insert(0, '/app/scripts')
++
++from affiliate_server import (
++    PrioritizedISBN,
++    Priority,
++)
++from datetime import datetime
++
++def test_class_renamed():
++    """Test 1: PrioritizedIdentifier class should exist (renamed from PrioritizedISBN)"""
++    try:
++        from affiliate_server import PrioritizedIdentifier
++        print("✓ Test 1 passed: PrioritizedIdentifier class exists")
++        return True
++    except ImportError:
++        print("✗ Test 1 failed: PrioritizedIdentifier class does not exist")
++        return False
++
++def test_identifier_attribute():
++    """Test 2: Should use 'identifier' attribute instead of 'isbn'"""
++    try:
++        from affiliate_server import PrioritizedIdentifier
++        item = PrioritizedIdentifier(identifier="1234567890")
++        if hasattr(item, 'identifier'):
++            print("✓ Test 2 passed: 'identifier' attribute exists")
++            return True
++        else:
++            print("✗ Test 2 failed: 'identifier' attribute does not exist")
++            return False
++    except ImportError:
++        print("✗ Test 2 failed: Cannot test, class not found")
++        return False
++
++def test_stage_import_field():
++    """Test 3: Should have stage_import field with default True"""
++    try:
++        from affiliate_server import PrioritizedIdentifier
++        item = PrioritizedIdentifier(identifier="1234567890")
++        if hasattr(item, 'stage_import') and item.stage_import == True:
++            print("✓ Test 3 passed: 'stage_import' field exists with default True")
++            return True
++        else:
++            print("✗ Test 3 failed: 'stage_import' field missing or wrong default")
++            return False
++    except ImportError:
++        print("✗ Test 3 failed: Cannot test, class not found")
++        return False
++
++def test_set_uniqueness():
++    """Test 4: Should provide proper equality/hash for set uniqueness"""
++    try:
++        from affiliate_server import PrioritizedIdentifier
++        item1 = PrioritizedIdentifier(identifier="1234567890")
++        item2 = PrioritizedIdentifier(identifier="1234567890")  # Same identifier
++        item3 = PrioritizedIdentifier(identifier="0987654321")  # Different identifier
++        
++        # For set uniqueness, items with same identifier should be equal
++        if item1 == item2:
++            print("✓ Test 4a passed: Same identifiers are equal")
++        else:
++            print("✗ Test 4a failed: Same identifiers should be equal")
++            return False
++        
++        # Items with different identifiers should not be equal
++        if item1 != item3:
++            print("✓ Test 4b passed: Different identifiers are not equal")
++        else:
++            print("✗ Test 4b failed: Different identifiers should not be equal")
++            return False
++        
++        # Sets should deduplicate items with same identifier
++        test_set = {item1, item2, item3}
++        if len(test_set) == 2:
++            print("✓ Test 4c passed: Set properly deduplicates by identifier")
++            return True
++        else:
++            print(f"✗ Test 4c failed: Set should have 2 unique items, got {len(test_set)}")
++            return False
++    except ImportError:
++        print("✗ Test 4 failed: Cannot test, class not found")
++        return False
++
++def test_to_dict_serialization():
++    """Test 5: to_dict() should include all fields"""
++    try:
++        from affiliate_server import PrioritizedIdentifier
++        item = PrioritizedIdentifier(
++            identifier="1234567890",
++            stage_import=True,
++            priority=Priority.HIGH
++        )
++        d = item.to_dict()
++        
++        required_fields = ['identifier', 'stage_import', 'priority', 'timestamp']
++        missing = [f for f in required_fields if f not in d]
++        
++        if not missing:
++            print("✓ Test 5 passed: to_dict() includes all required fields")
++            return True
++        else:
++            print(f"✗ Test 5 failed: Missing fields: {missing}")
++            return False
++    except ImportError:
++        print("✗ Test 5 failed: Cannot test, class not found")
++        return False
++
++def main():
++    print("Running reproduction tests for PrioritizedIdentifier requirements...\n")
++    
++    results = []
++    results.append(test_class_renamed())
++    results.append(test_identifier_attribute())
++    results.append(test_stage_import_field())
++    results.append(test_set_uniqueness())
++    results.append(test_to_dict_serialization())
++    
++    print(f"\n{'='*50}")
++    print(f"Results: {sum(results)}/{len(results)} tests passed")
++    
++    return all(results)
++
++if __name__ == "__main__":
++    success = main()
++    sys.exit(0 if success else 1)

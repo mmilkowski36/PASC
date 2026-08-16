@@ -1,0 +1,25 @@
+diff --git a/openlibrary/solr/query_utils.py b/openlibrary/solr/query_utils.py
+index b7be642fa..1f13427b1 100644
+--- a/openlibrary/solr/query_utils.py
++++ b/openlibrary/solr/query_utils.py
+@@ -244,3 +244,20 @@ def query_dict_to_str(
+             result += f' {op} '
+         result += f' {op} '.join(f'{k}:{v}' for k, v in unescaped.items())
+     return result
++
++
++def luqum_replace_child(parent: Item, old_child: Item, new_child: Item) -> None:
++    """
++    Replaces a child node in a luqum parse tree with a new node.
++
++    :param parent: The parent node containing the child to be replaced.
++    :param old_child: The existing child node to be replaced.
++    :param new_child: The replacement node.
++    :raises ValueError: If parent is not a supported node type.
++    """
++    if isinstance(parent, (BaseOperation, Group, Unary)):
++        parent.children = tuple(
++            new_child if child == old_child else child for child in parent.children
++        )
++    else:
++        raise ValueError("Not supported for generic class Item")

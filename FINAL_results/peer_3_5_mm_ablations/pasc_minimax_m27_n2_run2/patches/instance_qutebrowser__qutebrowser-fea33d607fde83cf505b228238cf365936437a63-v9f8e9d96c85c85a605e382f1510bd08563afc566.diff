@@ -1,0 +1,27 @@
+diff --git a/qutebrowser/browser/webengine/webview.py b/qutebrowser/browser/webengine/webview.py
+index a04d2b813..b609d2025 100644
+--- a/qutebrowser/browser/webengine/webview.py
++++ b/qutebrowser/browser/webengine/webview.py
+@@ -139,7 +139,7 @@ def extra_suffixes_workaround(upstream_mimetypes):
+     WORKAROUND: for https://bugreports.qt.io/browse/QTBUG-116905
+     Affected Qt versions > 6.2.2 (probably) < 6.7.0
+     """
+-    if not (qtutils.version_check("6.2.3") and not qtutils.version_check("6.7.0")):
++    if not (qtutils.version_check("6.2.3", compiled=False) and not qtutils.version_check("6.7.0", compiled=False)):
+         return set()
+ 
+     suffixes = {entry for entry in upstream_mimetypes if entry.startswith(".")}
+diff --git a/tests/unit/browser/webengine/test_webview.py b/tests/unit/browser/webengine/test_webview.py
+index 7eeec3158..c27e1e04d 100644
+--- a/tests/unit/browser/webengine/test_webview.py
++++ b/tests/unit/browser/webengine/test_webview.py
+@@ -81,7 +81,8 @@ def suffix_mocks(monkeypatch):
+     monkeypatch.setattr(mimetypes, "guess_all_extensions", guess)
+     monkeypatch.setattr(mimetypes, "types_map", types_map)
+ 
+-    def version(string):
++    def version(string, compiled=True, exact=False):
++        assert compiled is False, "This test must use compiled=False"
+         if string == "6.2.3":
+             return True
+         if string == "6.7.0":

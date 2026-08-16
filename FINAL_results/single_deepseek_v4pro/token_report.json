@@ -1,0 +1,38 @@
+{
+ "config": "single_deepseek_v4pro",
+ "model": "DeepSeek-V4-Pro",
+ "set": "swe_bench_pro_python (266)",
+ "instances": 266,
+ "trajectories": 277,
+ "steps": 15513,
+ "api_calls": 15526,
+ "input_tokens": 456889846,
+ "output_tokens": 4809060,
+ "cached_input_tokens": 448417664,
+ "cost_usd_total": 9.4948,
+ "cost_per_instance_usd": 0.0357,
+ "tokens_per_instance": {
+  "input": 1717631.0,
+  "output": 18079.2,
+  "cached_input": 1685780.7
+ },
+ "pricing_per_token": {
+  "input_miss": 4.35e-07,
+  "input_hit": 3.625e-09,
+  "output": 8.7e-07,
+  "note": "DeepSeek-V4-Pro current price (the former 75% promotional rate, made permanent by the provider)."
+ },
+ "pass": 155,
+ "cost_per_pass_usd": 0.0613,
+ "cost_at_former_list_price": {
+  "cost_usd_total": 37.9792,
+  "cost_per_instance_usd": 0.1428,
+  "cost_per_pass_usd": 0.245
+ },
+ "pricing_former_list_per_token": {
+  "input_miss": 1.74e-06,
+  "input_hit": 1.45e-08,
+  "output": 3.48e-06,
+  "note": "DeepSeek-V4-Pro pre-promotion list price; retained for reference only."
+ }
+}

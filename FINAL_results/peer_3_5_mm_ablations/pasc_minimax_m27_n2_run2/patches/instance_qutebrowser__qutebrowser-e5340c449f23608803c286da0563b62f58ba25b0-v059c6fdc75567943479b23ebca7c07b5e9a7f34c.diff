@@ -1,0 +1,216 @@
+diff --git a/qutebrowser/browser/webengine/certificateerror.py b/qutebrowser/browser/webengine/certificateerror.py
+index 19007a499..0b44e3b16 100644
+--- a/qutebrowser/browser/webengine/certificateerror.py
++++ b/qutebrowser/browser/webengine/certificateerror.py
+@@ -19,6 +19,9 @@
+ 
+ """Wrapper over a QWebEngineCertificateError."""
+ 
++import html as html_module
++
++from qutebrowser.qt import machinery
+ from qutebrowser.qt.core import QUrl
+ from qutebrowser.qt.webenginecore import QWebEngineCertificateError
+ 
+@@ -29,12 +32,14 @@ class CertificateErrorWrapper(usertypes.AbstractCertificateErrorWrapper):
+ 
+     """A wrapper over a QWebEngineCertificateError."""
+ 
+-    def __init__(self, error: QWebEngineCertificateError) -> None:
++    def __init__(self, error: QWebEngineCertificateError, reply=None, errors=None) -> None:
++        super().__init__(reply=reply, errors=errors)
+         self._error = error
++        self._errors = tuple(errors) if errors else (error,)
+         self.ignore = False
+ 
+     def __str__(self) -> str:
+-        return self._error.errorDescription()
++        return '\n'.join(err.errorDescription() for err in self._errors)
+ 
+     def __repr__(self) -> str:
+         return utils.get_repr(
+@@ -47,3 +52,76 @@ class CertificateErrorWrapper(usertypes.AbstractCertificateErrorWrapper):
+ 
+     def is_overridable(self) -> bool:
+         return self._error.isOverridable()
++
++    def accept_certificate(self) -> None:
++        """Mark the certificate as accepted."""
++        self._certificate_accepted = True
++
++    def reject_certificate(self) -> None:
++        """Mark the certificate as rejected."""
++        self._certificate_accepted = False
++
++    def defer(self) -> None:
++        """Defer the certificate decision."""
++        raise usertypes.UndeferrableError(
++            "Certificate decision deferral is not supported")
++
++    def certificate_was_accepted(self) -> bool:
++        """Return whether the certificate was accepted."""
++        return self._certificate_accepted
++
++    def html(self) -> str:
++        if len(self._errors) == 1:
++            return f'<p>{html_module.escape(str(self))}</p>'
++
++        items = []
++        for err in self._errors:
++            items.append(f'<li>{html_module.escape(err.errorDescription())}</li>')
++        return '<ul>' + ''.join(items) + '</ul>'
++
++
++class CertificateErrorWrapperQt5(CertificateErrorWrapper):
++
++    """Qt5-specific certificate error wrapper."""
++
++    def accept_certificate(self) -> None:
++        """Accept the certificate."""
++        self._error.acceptCertificate()
++        super().accept_certificate()
++
++    def reject_certificate(self) -> None:
++        """Reject the certificate."""
++        self._error.rejectCertificate()
++        super().reject_certificate()
++
++
++class CertificateErrorWrapperQt6(CertificateErrorWrapper):
++
++    """Qt6-specific certificate error wrapper."""
++
++    def accept_certificate(self) -> None:
++        """Accept the certificate."""
++        self._error.acceptCertificate()
++        super().accept_certificate()
++
++    def reject_certificate(self) -> None:
++        """Reject the certificate."""
++        self._error.rejectCertificate()
++        super().reject_certificate()
++
++
++def create(error: QWebEngineCertificateError, reply=None, errors=None) -> CertificateErrorWrapper:
++    """Create the appropriate certificate error wrapper based on Qt version.
++
++    Args:
++        error: A QWebEngineCertificateError.
++        reply: Optional network reply object.
++        errors: Optional sequence of errors.
++
++    Returns:
++        CertificateErrorWrapperQt5 or CertificateErrorWrapperQt6.
++    """
++    if machinery.USE_PYQT5 or machinery.USE_PYSIDE2:
++        return CertificateErrorWrapperQt5(error, reply=reply, errors=errors)
++    else:
++        return CertificateErrorWrapperQt6(error, reply=reply, errors=errors)
+diff --git a/qutebrowser/browser/webkit/certificateerror.py b/qutebrowser/browser/webkit/certificateerror.py
+index d58159430..b5eeee5ce 100644
+--- a/qutebrowser/browser/webkit/certificateerror.py
++++ b/qutebrowser/browser/webkit/certificateerror.py
+@@ -19,18 +19,21 @@
+ 
+ """A wrapper over a list of QSslErrors."""
+ 
+-from typing import Sequence
++import html
++
++from typing import Sequence, Optional
+ 
+ from qutebrowser.qt.network import QSslError
+ 
+-from qutebrowser.utils import usertypes, utils, debug, jinja
++from qutebrowser.utils import usertypes, utils, debug
+ 
+ 
+ class CertificateErrorWrapper(usertypes.AbstractCertificateErrorWrapper):
+ 
+     """A wrapper over a list of QSslErrors."""
+ 
+-    def __init__(self, errors: Sequence[QSslError]) -> None:
++    def __init__(self, errors: Sequence[QSslError], reply=None) -> None:
++        super().__init__(reply=reply, errors=errors)
+         self._errors = tuple(errors)  # needs to be hashable
+ 
+     def __str__(self) -> str:
+@@ -53,15 +56,11 @@ class CertificateErrorWrapper(usertypes.AbstractCertificateErrorWrapper):
+     def is_overridable(self) -> bool:
+         return True
+ 
+-    def html(self):
++    def html(self) -> str:
+         if len(self._errors) == 1:
+-            return super().html()
+-
+-        template = jinja.environment.from_string("""
+-            <ul>
+-            {% for err in errors %}
+-                <li>{{err.errorString()}}</li>
+-            {% endfor %}
+-            </ul>
+-        """.strip())
+-        return template.render(errors=self._errors)
++            return f'<p>{html.escape(str(self))}</p>'
++
++        items = []
++        for err in self._errors:
++            items.append(f'<li>{html.escape(err.errorString())}</li>')
++        return '<ul>\n' + '\n'.join(items) + '\n</ul>'
+diff --git a/qutebrowser/utils/usertypes.py b/qutebrowser/utils/usertypes.py
+index 6bd9ce448..a2bbafa00 100644
+--- a/qutebrowser/utils/usertypes.py
++++ b/qutebrowser/utils/usertypes.py
+@@ -481,6 +481,12 @@ class Timer(QTimer):
+             super().start()
+ 
+ 
++
++class UndeferrableError(Exception):
++
++    """Exception raised when certificate error deferral is not supported."""
++
++
+ class AbstractCertificateErrorWrapper:
+ 
+     """A wrapper over an SSL/certificate error."""
+@@ -488,6 +494,11 @@ class AbstractCertificateErrorWrapper:
+     def __str__(self) -> str:
+         raise NotImplementedError
+ 
++    def __init__(self, reply=None, errors=None) -> None:
++        self._reply = reply
++        self._errors = tuple(errors) if errors else ()
++        self._certificate_accepted: bool = False
++
+     def __repr__(self) -> str:
+         raise NotImplementedError
+ 
+@@ -498,9 +509,26 @@ class AbstractCertificateErrorWrapper:
+         return f'<p>{html.escape(str(self))}</p>'
+ 
+ 
++    def accept_certificate(self) -> None:
++        """Mark the certificate as accepted."""
++        raise NotImplementedError
++
++    def reject_certificate(self) -> None:
++        """Mark the certificate as rejected."""
++        raise NotImplementedError
++
++    def defer(self) -> None:
++        """Defer the certificate decision."""
++        raise NotImplementedError
++
++    def certificate_was_accepted(self) -> bool:
++        """Return whether the certificate was accepted."""
++        raise NotImplementedError
++
+ @dataclasses.dataclass
+ class NavigationRequest:
+ 
++
+     """A request to navigate to the given URL."""
+ 
+     class Type(enum.Enum):
